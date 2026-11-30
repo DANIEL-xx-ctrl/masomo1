@@ -1,14 +1,158 @@
 import { db } from '@/lib/db'
 import { NextResponse } from 'next/server'
 import { resolveInstitutionScope } from '@/lib/institution-scope'
+import * as XLSX from 'xlsx'
+import ExcelJS from 'exceljs'
+
+// ---- Helper : lire une valeur numérique depuis une cellule ----
+function toNum(v: unknown): number {
+  if (v === null || v === undefined || v === '') return 0
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0
+  if (typeof v === 'object' && v !== null && 'result' in v) {
+    const r = Number((v as { result?: unknown }).result)
+    return Number.isFinite(r) ? r : 0
+  }
+  const n = parseFloat(String(v).trim().replace(',', '.'))
+  return Number.isFinite(n) ? n : 0
+}
+
+// ---- Helper : lire le texte d'une cellule (formule ou valeur) ----
+function getCellText(v: unknown): string {
+  if (v === null || v === undefined) return ''
+  if (typeof v === 'object') {
+    const obj = v as Record<string, unknown>
+    if ('result' in obj && obj.result !== undefined && obj.result !== null) {
+      return String(obj.result).trim()
+    }
+    if ('formula' in obj && 'result' in obj) {
+      return String((obj as { result?: unknown }).result ?? '').trim()
+    }
+  }
+  return String(v).trim()
+}
+
+/**
+ * Extrait les matières d'un template bulletin (feuille BULLETIN).
+ * Pour chaque ligne de cours (col B = maxTJ numérique), on lit:
+ *   - col A = nom de la matière (résultat de formule =LISTE!xx)
+ *   - col B = maxTJ
+ *   - title / subtitle = les en-têtes de domaine/sous-domaine rencontrés
+ */
+async function extractSubjectsFromTemplate(
+  mediaFileData: string,
+  templateLevel: number,
+): Promise<Array<{
+  name: string
+  maxTJ: number
+  maxEX: number
+  maxTRIM: number
+  maxAnnuel: number
+  title: string | null
+  subtitle: string | null
+  level: string
+  degree: string | null
+}>> {
+  const buf = Buffer.from(mediaFileData, 'base64')
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(buf as unknown as ArrayBuffer)
+  const ws = wb.getWorksheet('BULLETIN')
+  if (!ws) return []
+
+  const subjects: Array<{
+    name: string
+    maxTJ: number
+    maxEX: number
+    maxTRIM: number
+    maxAnnuel: number
+    title: string | null
+    subtitle: string | null
+    level: string
+    degree: string | null
+  }> = []
+
+  let currentTitle: string | null = null
+  let currentSubtitle: string | null = null
+  const seenNames = new Set<string>()
+
+  // degree mapping: 1-2=elementaire, 3-4=moyen, 5-6=terminal
+  const degree =
+    templateLevel <= 2 ? 'elementaire' :
+    templateLevel <= 4 ? 'moyen' : 'terminal'
+
+  for (let r = 11; r <= ws.rowCount; r++) {
+    const row = ws.getRow(r)
+    const aVal = row.getCell(1).value
+    const aStr = getCellText(aVal)
+    if (!aStr) continue
+
+    const upperA = aStr.toUpperCase().trim()
+
+    // Stop at footer rows
+    if (upperA.startsWith('POURC') || upperA.startsWith('PLACE') ||
+        upperA.startsWith('RANG') || upperA === 'APPLICATION' ||
+        upperA === 'CONDUITE' || upperA === 'SIGNATURE' ||
+        upperA.includes('CLASSE SUP') || upperA.includes('BULLETIN EST SANS')) {
+      break
+    }
+
+    // Skip sous-total, maxima, totaux
+    if (upperA.includes('SOUS-TOTAL') || upperA.includes('SOUS TOTAL') ||
+        upperA.includes('MAXIMA') || upperA.includes('TOTAUX') ||
+        upperA.includes('TOTAL')) {
+      continue
+    }
+
+    // Detect domain headers
+    if (upperA.includes('DOMAINE') || upperA.includes('DOMIANE')) {
+      currentTitle = aStr.trim()
+      continue
+    }
+
+    // Detect subtitle headers (all caps, no numeric col B)
+    const isAllCaps = aStr === aStr.toUpperCase() && /[A-Z]/.test(aStr) && aStr.length > 3
+    const bVal = row.getCell(2).value
+    const bIsNumeric = typeof bVal === 'number' ||
+      (typeof bVal === 'object' && bVal !== null && 'result' in bVal && !Number.isNaN(Number((bVal as { result?: unknown }).result)))
+
+    if (isAllCaps && !bIsNumeric) {
+      if (!upperA.includes('DOMAINE') && !upperA.includes('DOMIANE')) {
+        currentSubtitle = aStr.trim()
+      }
+      continue
+    }
+
+    // If col B is numeric → course row
+    if (bIsNumeric) {
+      const maxTJ = toNum(bVal)
+      if (maxTJ > 0) {
+        const subjectName = aStr.trim()
+        // Dedup by name
+        const normName = subjectName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
+        if (!seenNames.has(normName) && subjectName.length > 1) {
+          seenNames.add(normName)
+          subjects.push({
+            name: subjectName,
+            maxTJ,
+            maxEX: maxTJ * 2,
+            maxTRIM: maxTJ * 4,
+            maxAnnuel: maxTJ * 12,
+            title: currentTitle,
+            subtitle: currentSubtitle,
+            level: 'primaire',
+            degree,
+          })
+        }
+      }
+    }
+  }
+
+  return subjects
+}
 
 export async function GET(request: Request) {
   try {
-    // Determine the institution type so we can filter subjects by level.
-    // When the institution is "primaire", we show subjects with level="primaire"
-    // (the RDC pre-seeded subjects with maxima). For "secondaire"/"universite"
-    // we show all subjects that are NOT tagged as "primaire".
     const scope = await resolveInstitutionScope(request)
+    if (scope instanceof NextResponse) return scope
     const institutionId = scope?.institutionId
 
     let institutionType = 'secondaire'
@@ -20,28 +164,102 @@ export async function GET(request: Request) {
       institutionType = inst?.institutionType || 'secondaire'
     }
 
-    // Build the where clause based on institution type:
-    // - primaire: show subjects with level="primaire" OR level=null (legacy subjects)
-    // - secondaire/universite: show subjects with level != "primaire" (includes null/legacy)
+    // ---- DB subjects (existing) ----
     const where = institutionType === 'primaire'
       ? { OR: [{ level: 'primaire' }, { level: null }] }
       : { OR: [{ level: { not: 'primaire' } }, { level: null }] }
 
-    const subjects = await db.subject.findMany({
+    const dbSubjects = await db.subject.findMany({
       where,
-      include: {
-        _count: {
-          select: { grades: true },
-        },
-      },
-      // Tri hiérarchique : titre → sous-titre → matière
+      include: { _count: { select: { grades: true } } },
       orderBy: [{ title: 'asc' }, { subtitle: 'asc' }, { name: 'asc' }],
     })
 
-    const subjectsWithCount = subjects.map((subject) => ({
+    let subjectsWithCount = dbSubjects.map((subject) => ({
       ...subject,
       gradeCount: subject._count.grades,
     }))
+
+    // ---- Pour les institutions PRIMAIRES: extraire aussi les matières
+    //      depuis les templates bulletin uploadés (page Paramètres).
+    //      On lit chaque template (niveaux 1-6) et on ajoute les matières
+    //      qui ne sont pas déjà dans la DB. ----
+    if (institutionType === 'primaire' && institutionId) {
+      const templates = await db.bulletinTemplate.findMany({
+        where: { institutionId, level: { gte: 1, lte: 6 } },
+        select: { id: true, level: true, mediaFileId: true, name: true },
+      })
+
+      const templateSubjectsMap = new Map<string, typeof subjectsWithCount[number]>()
+
+      for (const tpl of templates) {
+        if (!tpl.mediaFileId) continue
+        const mediaFile = await db.mediaFile.findUnique({ where: { id: tpl.mediaFileId } })
+        if (!mediaFile?.data) continue
+
+        try {
+          const extracted = await extractSubjectsFromTemplate(mediaFile.data, tpl.level)
+          console.log(`[SUBJECTS] Template level ${tpl.level} (${tpl.name}): ${extracted.length} subjects extracted`)
+
+          for (const ext of extracted) {
+            const normName = ext.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
+            const key = `${ext.degree}_${normName}`
+
+            if (!templateSubjectsMap.has(key)) {
+              templateSubjectsMap.set(key, {
+                id: `template_${key}`,
+                name: ext.name,
+                code: `TPL_${normName.substring(0, 15).toUpperCase()}_${ext.degree}`,
+                coefficient: 1,
+                maxTJ: ext.maxTJ,
+                maxEX: ext.maxEX,
+                maxTRIM: ext.maxTRIM,
+                maxAnnuel: ext.maxAnnuel,
+                title: ext.title,
+                subtitle: ext.subtitle,
+                domain: ext.title,
+                degree: ext.degree,
+                level: ext.level,
+                grades: [],
+                _count: { grades: 0 },
+                gradeCount: 0,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              } as typeof subjectsWithCount[number])
+            }
+          }
+        } catch (err) {
+          console.warn(`[SUBJECTS] Failed to extract from template ${tpl.name}:`, err)
+        }
+      }
+
+      // Merge: add template subjects that don't already exist in DB
+      const existingNormNames = new Set(
+        dbSubjects.map(s =>
+          s.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
+        )
+      )
+
+      for (const [, tplSubj] of templateSubjectsMap) {
+        const normName = tplSubj.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
+        if (!existingNormNames.has(normName)) {
+          subjectsWithCount.push(tplSubj)
+        }
+      }
+
+      // Re-sort: title → subtitle → name
+      subjectsWithCount.sort((a, b) => {
+        const ta = (a as { title?: string | null }).title || ''
+        const tb = (b as { title?: string | null }).title || ''
+        if (ta !== tb) return ta.localeCompare(tb)
+        const sa = (a as { subtitle?: string | null }).subtitle || ''
+        const sb = (b as { subtitle?: string | null }).subtitle || ''
+        if (sa !== sb) return sa.localeCompare(sb)
+        return (a as { name: string }).name.localeCompare((b as { name: string }).name)
+      })
+
+      console.log(`[SUBJECTS] DB subjects: ${dbSubjects.length}, Template subjects added: ${subjectsWithCount.length - dbSubjects.length}, Total: ${subjectsWithCount.length}`)
+    }
 
     return NextResponse.json({ subjects: subjectsWithCount, institutionType })
   } catch (error) {
