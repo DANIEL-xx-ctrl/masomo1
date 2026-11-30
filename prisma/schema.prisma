@@ -77,6 +77,7 @@ model User {
   sentMessages      Message[]      @relation("SentMessages")
   receivedMessages  Message[]      @relation("ReceivedMessages")
   sentAnnouncements Announcement[] @relation("AnnouncementAuthor")
+  announcementReads AnnouncementRead[]
   sessions          UserSession[]
   notifications     Notification[]
 }
@@ -357,9 +358,22 @@ model Announcement {
   schoolYear String @default("2024-2025")
 
   author User @relation("AnnouncementAuthor", fields: [authorId], references: [id])
+  reads  AnnouncementRead[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+model AnnouncementRead {
+  id             String   @id @default(cuid())
+  announcementId String
+  userId         String
+  createdAt      DateTime @default(now())
+
+  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([announcementId, userId])
 }
 
 model Message {
