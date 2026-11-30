@@ -406,14 +406,19 @@ export default function GradesModule() {
 
   const fetchSubjects = useCallback(async () => {
     try {
-      const res = await fetch('/api/subjects');
+      // Pass classId as query param so the API can detect the institution
+      // and extract subjects from the right bulletin templates.
+      const params = new URLSearchParams();
+      if (filterClassId && filterClassId !== 'all') params.set('classId', filterClassId);
+      const url = `/api/subjects${params.toString() ? `?${params.toString()}` : ''}`;
+      const res = await fetch(url);
       const data = await res.json();
       setSubjects(data.subjects || []);
       setInstitutionType(data.institutionType || 'secondaire');
     } catch {
       addToast('error', 'Erreur', 'Impossible de charger les matières');
     }
-  }, [addToast]);
+  }, [addToast, filterClassId]);
 
   // Fetch only the students belonging to a specific class (used in the Add
   // Grade dialog). When no class is selected, the list is empty.
