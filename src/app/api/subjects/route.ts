@@ -151,14 +151,32 @@ async function extractSubjectsFromTemplate(
 
 export async function GET(request: Request) {
   try {
+    const { searchParams } = new URL(request.url)
+    // Allow passing institutionId and classId as query params (fallback
+    // when resolveInstitutionScope doesn't detect the institution, e.g.
+    // super admin or when the x-institution-id header is missing).
+    const queryInstitutionId = searchParams.get('institutionId') || undefined
+    const queryClassId = searchParams.get('classId') || undefined
+
     const scope = await resolveInstitutionScope(request)
     if (scope instanceof NextResponse) return scope
-    const institutionId = scope?.institutionId
+    const institutionId = scope?.institutionId || queryInstitutionId
+
+    // If we have a classId but no institutionId, try to get the institution
+    // from the class.
+    let resolvedInstitutionId = institutionId
+    if (!resolvedInstitutionId && queryClassId) {
+      const cls = await db.class.findUnique({
+        where: { id: queryClassId },
+        select: { institutionId: true }
+      })
+      resolvedInstitutionId = cls?.institutionId || undefined
+    }
 
     let institutionType = 'secondaire'
-    if (institutionId) {
+    if (resolvedInstitutionId) {
       const inst = await db.institution.findUnique({
-        where: { id: institutionId },
+        where: { id: resolvedInstitutionId },
         select: { institutionType: true },
       })
       institutionType = inst?.institutionType || 'secondaire'
@@ -184,11 +202,19 @@ export async function GET(request: Request) {
     //      depuis les templates bulletin uploadés (page Paramètres).
     //      On lit chaque template (niveaux 1-6) et on ajoute les matières
     //      qui ne sont pas déjà dans la DB. ----
-    if (institutionType === 'primaire' && institutionId) {
+    if (institutionType === 'primaire') {
+      // If we have an institutionId, fetch templates for that institution.
+      // Otherwise (super admin without institution), fetch ALL primaire templates.
+      const templateWhere = resolvedInstitutionId
+        ? { institutionId: resolvedInstitutionId, level: { gte: 1, lte: 6 } }
+        : { level: { gte: 1, lte: 6 } }
+
       const templates = await db.bulletinTemplate.findMany({
-        where: { institutionId, level: { gte: 1, lte: 6 } },
-        select: { id: true, level: true, mediaFileId: true, name: true },
+        where: templateWhere,
+        select: { id: true, level: true, mediaFileId: true, name: true, institutionId: true },
       })
+
+      console.log(`[SUBJECTS] Found ${templates.length} primaire templates (institutionId: ${resolvedInstitutionId || 'ALL'})`)
 
       const templateSubjectsMap = new Map<string, typeof subjectsWithCount[number]>()
 
