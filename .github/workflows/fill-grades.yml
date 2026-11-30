@@ -1,0 +1,47 @@
+name: Fill Subjects & Grades (3ème & 4ème)
+
+# Ce workflow extrait les matières des templates bulletin (3ème et 4ème),
+# supprime les anciennes notes, et insère de nouvelles notes respectant
+# les max de chaque matière.
+#
+# PRÉREQUIS : ajouter le secret DATABASE_URL dans :
+#   Settings → Secrets and variables → Actions → New repository secret
+#   Name:  DATABASE_URL
+#   Value: postgresql://neondb_owner:...@ep-xxx.neon.tech/neondb?sslmode=require
+#
+# DÉCLENCHEMENT : manuel via "Run workflow" dans l'onglet Actions.
+
+on:
+  workflow_dispatch:  # Déclenchement manuel uniquement
+
+jobs:
+  fill-grades:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        run: bunx prisma generate
+
+      - name: Run fill-subjects-and-grades script
+        run: bunx tsx scripts/fill-subjects-and-grades.ts
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "## Fill Subjects & Grades — Result" >> $GITHUB_STEP_SUMMARY
+          echo "Check the logs above for details (subjects created, grades deleted/inserted)." >> $GITHUB_STEP_SUMMARY
