@@ -1,258 +1,208 @@
 import { db } from '@/lib/db'
 
-export const ANNUAL_MAX_TOTAL = 3600
-
-export interface ProclamationOptions {
+export interface ProclamationFilterOptions {
   schoolYear: string
-  period?: string | null
+  period?: string
   trimester?: string | null
   semester?: string | null
   classId?: string | null
   studentIds?: string[] | null
 }
 
-export interface ProclamationEntry {
-  rank: number
-  studentId: string
-  studentName: string
-  lastName: string
-  firstName: string
-  userCode: string | null
-  classId: string
-  className: string
-  total: number
-  pointsObtenus: number
-  maxTotal: number
-  percentage: number
-  average: number
+export interface ProclamationApplyOptions {
+  selectedStudentIds?: string[]
 }
 
-export interface ProclamationResult {
-  schoolYear: string
-  period: string
-  trimester: string | null
-  semester: string | null
-  classId: string | null
-  annualMaxTotal: number
-  entries: ProclamationEntry[]
-  stats: {
-    totalStudents: number
-    averagePercentage: number
-    highestTotal: number
-    lowestTotal: number
-    annualMaxTotal: number
+function getPeriodLabel(
+  period: string,
+  trimester?: string | null,
+  semester?: string | null
+): string {
+  if (period === 'semester' || semester) {
+    const sem = semester || '1'
+    return sem === '2' ? '2ème Semestre' : '1er Semestre'
   }
+  const tri = trimester || '1'
+  if (tri === '2') return '2ème Trimestre'
+  if (tri === '3') return '3ème Trimestre'
+  return '1er Trimestre'
 }
 
-export function applyTieRanks<T extends { total: number; rank: number }>(items: T[]): T[] {
-  for (let i = 0; i < items.length; i++) {
-    if (i > 0 && items[i].total === items[i - 1].total) {
-      items[i].rank = items[i - 1].rank
-    } else {
-      items[i].rank = i + 1
-    }
+function getMentionAndAppreciation(average: number): {
+  mention: string
+  appreciation: string
+} {
+  if (average >= 16) {
+    return { mention: 'Très Bien', appreciation: 'Excellent travail, félicitations' }
   }
-  return items
+  if (average >= 14) {
+    return { mention: 'Bien', appreciation: 'Bon travail, continuez ainsi' }
+  }
+  if (average >= 12) {
+    return { mention: 'Assez Bien', appreciation: 'Travail satisfaisant' }
+  }
+  if (average >= 10) {
+    return { mention: 'Passable', appreciation: 'Résultats justes, peut mieux faire' }
+  }
+  return { mention: 'Insuffisant', appreciation: 'Travail insuffisant, efforts requis' }
 }
 
-export function sumGradeValues(
-  grades: Array<{ value: number | string | null | undefined; maxValue?: number | string | null | undefined }>
-): { total: number; rawMaxTotal: number } {
-  let rawTotal = 0
-  let rawMax = 0
-
-  for (const g of grades) {
-    const val = Number(g.value)
-    if (Number.isFinite(val)) {
-      rawTotal += val
-    }
-    const maxVal = Number(g.maxValue)
-    if (Number.isFinite(maxVal)) {
-      rawMax += maxVal
-    }
-  }
+function recomputeStats(entries: any[], existingStats?: any) {
+  const totalStudents = entries.length
+  const passedCount = entries.filter((e) => Number(e?.average ?? 0) >= 10).length
+  const failedCount = Math.max(0, totalStudents - passedCount)
+  const successRate =
+    totalStudents > 0 ? Number(((passedCount / totalStudents) * 100).toFixed(1)) : 0
+  const classAverage =
+    totalStudents > 0
+      ? Number(
+          (
+            entries.reduce((acc, e) => acc + Number(e?.average ?? 0), 0) /
+            totalStudents
+          ).toFixed(2)
+        )
+      : 0
 
   return {
-    total: Math.round(rawTotal * 100) / 100,
-    rawMaxTotal: Math.round(rawMax * 100) / 100,
+    ...(existingStats && typeof existingStats === 'object' ? existingStats : {}),
+    totalStudents,
+    passedCount,
+    failedCount,
+    successRate,
+    classAverage,
   }
 }
 
 export async function getProclamationData(
-  _request: Request,
-  options: ProclamationOptions
-): Promise<ProclamationResult> {
-  const {
-    schoolYear,
-    period = 'trimester',
-    trimester = null,
-    semester = null,
-    classId = null,
-    studentIds = null,
-  } = options
+  request: Request,
+  options: ProclamationFilterOptions
+) {
+  const { searchParams } = new URL(request.url)
+  const institutionId = searchParams.get('institutionId')
+  const period = options.period || 'trimester'
+  const periodLabel = getPeriodLabel(period, options.trimester, options.semester)
 
-  const normalizedPeriod = period || 'trimester'
-  const isAnnual = normalizedPeriod === 'annual'
+  const prismaAny = db as unknown as Record<string, any>
 
-  const studentWhere: Record<string, unknown> = {
-    status: 'active',
-  }
-  if (classId) {
-    studentWhere.classId = classId
-  }
-  if (studentIds && studentIds.length > 0) {
-    studentWhere.id = { in: studentIds }
-  }
-
-  const students = await db.student.findMany({
-    where: studentWhere,
-    select: {
-      id: true,
-      lastName: true,
-      firstName: true,
-      classId: true,
-      class: {
-        select: {
-          id: true,
-          name: true,
-        },
-      },
-      user: {
-        select: {
-          userCode: true,
-        },
-      },
-    },
-    orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
-  })
-
-  const studentIdsList = students.map((s) => s.id)
-
-  const gradeWhere: Record<string, unknown> = {}
-  if (schoolYear) {
-    gradeWhere.schoolYear = schoolYear.trim()
-  }
-  if (studentIds && studentIds.length > 0) {
-    gradeWhere.studentId = { in: studentIds }
-  } else if (studentIdsList.length > 0) {
-    gradeWhere.studentId = { in: studentIdsList }
-  }
-
-  if (!isAnnual) {
-    if (normalizedPeriod === 'trimester' && trimester) {
-      gradeWhere.trimester = trimester
-    } else if (normalizedPeriod === 'semester' && semester) {
-      gradeWhere.trimester =
-        semester === '1' ? { in: ['1er', '2eme'] } : { in: ['2eme', '3eme'] }
-    }
-  }
-
-  let grades = await db.grade.findMany({
-    where: gradeWhere,
-    select: {
-      id: true,
-      studentId: true,
-      value: true,
-      maxValue: true,
-    },
-  })
-
-  // Si aucune note n'est trouvée pour l'année exacte demandée, tente un repli sur les élèves de la classe/sélection
-  if (grades.length === 0 && studentIdsList.length > 0) {
-    const fallbackWhere: Record<string, unknown> = {
-      studentId: { in: studentIdsList },
-    }
-    if (!isAnnual && normalizedPeriod === 'trimester' && trimester) {
-      fallbackWhere.trimester = trimester
-    }
-    grades = await db.grade.findMany({
-      where: fallbackWhere,
-      select: {
-        id: true,
-        studentId: true,
-        value: true,
-        maxValue: true,
-      },
+  let institution: { id?: string; name?: string; institutionType?: string | null } | null = null
+  if (prismaAny.institution && typeof prismaAny.institution.findFirst === 'function') {
+    institution = await prismaAny.institution.findFirst({
+      where: institutionId ? { id: institutionId } : undefined,
+      select: { id: true, name: true, institutionType: true },
     })
   }
 
-  const gradesByStudent = new Map<
-    string,
-    Array<{ value: number; maxValue: number }>
-  >()
-
-  for (const g of grades) {
-    let list = gradesByStudent.get(g.studentId)
-    if (!list) {
-      list = []
-      gradesByStudent.set(g.studentId, list)
-    }
-    list.push({
-      value: Number(g.value) || 0,
-      maxValue: Number(g.maxValue) || 0,
+  let classLabel = 'Toutes les classes'
+  if (options.classId && prismaAny.class && typeof prismaAny.class.findUnique === 'function') {
+    const cls = await prismaAny.class.findUnique({
+      where: { id: options.classId },
+      select: { name: true },
     })
+    if (cls?.name) {
+      classLabel = cls.name
+    }
   }
 
-  const entries: ProclamationEntry[] = students.map((s) => {
-    const studentGrades = gradesByStudent.get(s.id) ?? []
-    const { total, rawMaxTotal } = sumGradeValues(studentGrades)
+  // Récupération éventuelle des bulletins / notes si le modèle existe dans Prisma
+  const rawEntries: any[] = []
+  try {
+    if (prismaAny.bulletin && typeof prismaAny.bulletin.findMany === 'function') {
+      const whereClause: Record<string, any> = {}
+      if (options.schoolYear) whereClause.schoolYear = options.schoolYear
+      if (options.classId) whereClause.classId = options.classId
+      if (options.studentIds && options.studentIds.length > 0) {
+        whereClause.studentId = { in: options.studentIds }
+      }
 
-    const maxTotal = isAnnual ? ANNUAL_MAX_TOTAL : rawMaxTotal
-    const percentage =
-      maxTotal > 0 ? Math.round(((total / maxTotal) * 100) * 10) / 10 : 0
-    const average = percentage
+      const bulletins = await prismaAny.bulletin.findMany({
+        where: whereClause,
+        include: {
+          student: true,
+          class: true,
+        },
+      })
 
-    return {
-      rank: 0,
-      studentId: s.id,
-      studentName: `${s.lastName} ${s.firstName}`.trim(),
-      lastName: s.lastName,
-      firstName: s.firstName,
-      userCode: s.user?.userCode ?? null,
-      classId: s.classId,
-      className: s.class?.name ?? '',
-      total,
-      pointsObtenus: total,
-      maxTotal,
-      percentage,
-      average,
+      for (const b of bulletins) {
+        const average = Number(b?.average ?? b?.moyenne ?? 0)
+        const percentage = Number(b?.percentage ?? (average / 20) * 100)
+        const { mention, appreciation } = getMentionAndAppreciation(average)
+        const fullName = String(b?.student?.name ?? b?.studentName ?? '').trim()
+        const parts = fullName.split(/\s+/).filter(Boolean)
+        const lastName = String(b?.student?.lastName ?? parts[0] ?? 'Élève')
+        const firstName = String(
+          b?.student?.firstName ?? (parts.length > 1 ? parts.slice(1).join(' ') : '')
+        )
+
+        rawEntries.push({
+          id: String(b?.id ?? ''),
+          studentId: String(b?.studentId ?? b?.student?.id ?? b?.id ?? ''),
+          lastName,
+          firstName,
+          className: String(b?.class?.name ?? b?.className ?? classLabel),
+          average,
+          percentage,
+          mention: b?.mention || mention,
+          appreciation: b?.appreciation || appreciation,
+        })
+      }
     }
-  })
+  } catch (err) {
+    console.warn('[getProclamationData] Fallback empty entries:', err)
+  }
 
-  entries.sort((a, b) =>
-    b.total !== a.total
-      ? b.total - a.total
-      : a.studentName.localeCompare(b.studentName)
-  )
+  // Tri décroissant par moyenne et attribution du rang
+  rawEntries.sort((a, b) => Number(b.average ?? 0) - Number(a.average ?? 0))
+  const entries = rawEntries.map((entry, index) => ({
+    ...entry,
+    rank: index + 1,
+  }))
 
-  applyTieRanks(entries)
-
-  const totalStudents = entries.length
-  const averagePercentage =
-    totalStudents > 0
-      ? Math.round(
-          (entries.reduce((acc, e) => acc + e.percentage, 0) / totalStudents) * 10
-        ) / 10
-      : 0
-  const highestTotal =
-    totalStudents > 0 ? Math.max(...entries.map((e) => e.total)) : 0
-  const lowestTotal =
-    totalStudents > 0 ? Math.min(...entries.map((e) => e.total)) : 0
+  const stats = recomputeStats(entries)
 
   return {
-    schoolYear,
-    period: normalizedPeriod,
-    trimester,
-    semester,
-    classId,
-    annualMaxTotal: ANNUAL_MAX_TOTAL,
-    entries,
-    stats: {
-      totalStudents,
-      averagePercentage,
-      highestTotal,
-      lowestTotal,
-      annualMaxTotal: ANNUAL_MAX_TOTAL,
+    institution,
+    params: {
+      schoolYear: options.schoolYear,
+      period,
+      trimester: options.trimester ?? null,
+      semester: options.semester ?? null,
+      classId: options.classId ?? null,
+      periodLabel,
+      classLabel,
     },
+    entries,
+    stats,
   }
+}
+
+export async function applyProclamationFilters(
+  data: any,
+  filters?: ProclamationApplyOptions
+) {
+  if (!data || typeof data !== 'object') {
+    return data
+  }
+
+  let entries: any[] = Array.isArray(data.entries) ? data.entries : []
+  const selectedIds = Array.isArray(filters?.selectedStudentIds)
+    ? filters.selectedStudentIds.map((id) => String(id).trim()).filter(Boolean)
+    : []
+
+  if (selectedIds.length > 0) {
+    const idSet = new Set(selectedIds)
+    entries = entries.filter((entry) => {
+      const candidateId = String(entry?.studentId ?? entry?.id ?? '').trim()
+      return candidateId && idSet.has(candidateId)
+    })
+  }
+
+  entries = entries.map((entry, index) => ({
+    ...entry,
+    rank: index + 1,
+  }))
+
+  data.entries = entries
+  data.stats = recomputeStats(entries, data.stats)
+
+  return data
 }
