@@ -207,8 +207,8 @@ function classLevelToDegree(level: string, promotion?: string | null): string | 
   const l = level.toLowerCase().trim();
   // Élémentaire: 1ère, 2ème année
   if (
-    l.includes('1ère') || l.includes('1ere') || l.includes('1re') ||
-    l.includes('2ème') || l.includes('2eme') ||
+    l.includes('1ère') || l.includes('1ere') || l.includes('1re') || l.includes('1è') ||
+    l.includes('2ème') || l.includes('2eme') || l.includes('2è') ||
     l === '1' || l === '2' ||
     l.startsWith('1a') || l.startsWith('1b') || l.startsWith('2a') || l.startsWith('2b') ||
     l === 'elementaire'
@@ -217,8 +217,8 @@ function classLevelToDegree(level: string, promotion?: string | null): string | 
   }
   // Moyen: 3ème, 4ème année
   if (
-    l.includes('3ème') || l.includes('3eme') ||
-    l.includes('4ème') || l.includes('4eme') ||
+    l.includes('3ème') || l.includes('3eme') || l.includes('3è') ||
+    l.includes('4ème') || l.includes('4eme') || l.includes('4è') ||
     l === '3' || l === '4' ||
     l.startsWith('3a') || l.startsWith('3b') || l.startsWith('4a') || l.startsWith('4b') ||
     l === 'moyen'
@@ -227,8 +227,8 @@ function classLevelToDegree(level: string, promotion?: string | null): string | 
   }
   // Terminal: 5ème, 6ème année
   if (
-    l.includes('5ème') || l.includes('5eme') ||
-    l.includes('6ème') || l.includes('6eme') ||
+    l.includes('5ème') || l.includes('5eme') || l.includes('5è') ||
+    l.includes('6ème') || l.includes('6eme') || l.includes('6è') ||
     l === '5' || l === '6' ||
     l.startsWith('5a') || l.startsWith('5b') || l.startsWith('6a') || l.startsWith('6b') ||
     l === 'terminal'
