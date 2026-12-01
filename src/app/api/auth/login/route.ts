@@ -4,8 +4,8 @@ import { NextResponse } from 'next/server'
 /**
  * Detect whether the database is PostgreSQL (production on Neon/Vercel)
  * or SQLite (local sandbox). This matters because:
- *  - PostgreSQL `contains` is CASE-SENSITIVE → needs `mode: 'insensitive'`
- *  - SQLite `contains` is already case-insensitive → `mode: 'insensitive'`
+ *  - PostgreSQL `contains` is CASE-SENSITIVE → needs ``
+ *  - SQLite `contains` is already case-insensitive → ``
  *    throws a Prisma validation error and must NOT be passed.
  */
 function isPostgreSQL(): boolean {
@@ -23,7 +23,7 @@ function ciContains(value: string): Record<string, unknown> {
 /** Build the Prisma filter object for a case-insensitive `equals`. */
 function ciEquals(value: string): Record<string, unknown> {
   return isPostgreSQL()
-    ? { equals: value, mode: 'insensitive' as const }
+    ? { equals: value }
     : { equals: value }
 }
 
@@ -98,11 +98,11 @@ export async function POST(request: Request) {
     // then by username, then by userCode, then by full name. The login form
     // sends whichever identifier the user typed in the `email` field.
     //
-    // IMPORTANT: SQLite does NOT support Prisma's `mode: 'insensitive'`
+    // IMPORTANT: SQLite does NOT support Prisma's ``
     // parameter — passing it throws a validation error that silently fails
     // the lookup. We therefore use `contains` (which IS case-insensitive on
     // SQLite by default for ASCII, but we also do a JS case-insensitive
-    // compare afterward for exactness) and NEVER pass `mode: 'insensitive'`.
+    // compare afterward for exactness) and NEVER pass ``.
     let user = await db.user.findUnique({
       where: { email },
       include: {
@@ -168,7 +168,7 @@ export async function POST(request: Request) {
 
     // Fallback: try username (case-insensitive via JS compare).
     // On PostgreSQL, `contains` is case-sensitive, so we use `ciContains`
-    // (which adds `mode: 'insensitive'`). On SQLite, `contains` is already
+    // (which adds ``). On SQLite, `contains` is already
     // case-insensitive. Either way, we fetch candidates then exact-match in JS.
     if (!user) {
       const normalized = String(email).trim().toLowerCase()
