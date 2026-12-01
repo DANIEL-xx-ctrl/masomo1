@@ -15,6 +15,9 @@ import {
 } from 'docx'
 import { getProclamationData, applyProclamationFilters } from '@/lib/proclamation'
 
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+
 /**
  * GET /api/bulletins/proclamation/export/word
  * Generates a .docx document of the proclamation list.
@@ -29,14 +32,17 @@ export async function GET(request: Request) {
     const classId = searchParams.get('classId')
     const studentIdsParam = searchParams.get('studentIds')
     const selectedStudentIds = studentIdsParam
-      ? studentIdsParam.split(',').map((s) => s.trim()).filter(Boolean)
+      ? studentIdsParam
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
       : []
 
     if (!schoolYear) {
       return NextResponse.json({ error: 'Année scolaire requise' }, { status: 400 })
     }
 
-    const data = await getProclamationData(request, {
+    const data: any = await getProclamationData(request, {
       schoolYear,
       period,
       trimester,
@@ -53,7 +59,13 @@ export async function GET(request: Request) {
 
     const rankLabel = (n: number) => (n === 1 ? '1er' : `${n}ème`)
     const now = new Date().toLocaleDateString('fr-FR')
-    const s = data.stats
+    const s = data?.stats ?? {
+      totalStudents: Array.isArray(data?.entries) ? data.entries.length : 0,
+      passedCount: 0,
+      failedCount: 0,
+      successRate: 0,
+      classAverage: 0,
+    }
 
     const EMERALD = '10B981'
     const LIGHT_EMERALD = 'D1FAE5'
@@ -81,7 +93,7 @@ export async function GET(request: Request) {
       alignment: AlignmentType.CENTER,
       children: [
         new TextRun({
-          text: data.institution?.name || 'Établissement',
+          text: data?.institution?.name || 'Établissement',
           bold: true,
           size: 24,
           color: DARK,
@@ -93,7 +105,7 @@ export async function GET(request: Request) {
       alignment: AlignmentType.CENTER,
       children: [
         new TextRun({
-          text: data.params.periodLabel,
+          text: String(data?.params?.periodLabel || period),
           size: 22,
           color: EMERALD,
           bold: true,
@@ -105,7 +117,7 @@ export async function GET(request: Request) {
       alignment: AlignmentType.CENTER,
       children: [
         new TextRun({
-          text: `Année scolaire ${data.params.schoolYear}  —  Classe : ${data.params.classLabel}  —  Édité le ${now}`,
+          text: `Année scolaire ${String(data?.params?.schoolYear || schoolYear)}  —  Classe : ${String(data?.params?.classLabel || 'Toutes')}  —  Édité le ${now}`,
           size: 18,
           color: MUTED,
         }),
@@ -117,7 +129,7 @@ export async function GET(request: Request) {
       spacing: { after: 200 },
       children: [
         new TextRun({
-          text: `Effectif : ${s.totalStudents}  |  Réussite : ${s.passedCount} (${s.successRate}%)  |  Échec : ${s.failedCount}  |  Moy. classe : ${s.classAverage.toFixed(2)}/20`,
+          text: `Effectif : ${Number(s.totalStudents ?? 0)}  |  Réussite : ${Number(s.passedCount ?? 0)} (${Number(s.successRate ?? 0)}%)  |  Échec : ${Number(s.failedCount ?? 0)}  |  Moy. classe : ${Number(s.classAverage ?? 0).toFixed(2)}/20`,
           size: 18,
           color: DARK,
           bold: true,
@@ -126,7 +138,16 @@ export async function GET(request: Request) {
     })
 
     // ---- Table header row ----
-    const headerCells = ['Rang', 'Nom', 'Prénom', 'Classe', 'Moyenne /20', 'Pourcentage', 'Mention', 'Appréciation'].map(
+    const headerCells = [
+      'Rang',
+      'Nom',
+      'Prénom',
+      'Classe',
+      'Moyenne /20',
+      'Pourcentage',
+      'Mention',
+      'Appréciation',
+    ].map(
       (label) =>
         new TableCell({
           shading: { type: ShadingType.CLEAR, fill: EMERALD, color: 'auto' },
@@ -146,15 +167,18 @@ export async function GET(request: Request) {
     })
 
     // ---- Data rows ----
-    const dataRows = data.entries.map((e, idx) => {
-      // Podium shading for the top 3
+    const entries: any[] = Array.isArray(data?.entries) ? data.entries : []
+    const dataRows = entries.map((e: any, idx: number) => {
       let shading: string | undefined
       if (idx === 0) shading = AMBER
       else if (idx === 1) shading = GRAY
       else if (idx === 2) shading = ORANGE
 
       const cellMargins = { top: 40, bottom: 40, left: 80, right: 80 }
-      const mkCell = (text: string, opts?: { align?: typeof AlignmentType.CENTER; bold?: boolean; color?: string; width?: number }) =>
+      const mkCell = (
+        text: string,
+        opts?: { align?: (typeof AlignmentType)[keyof typeof AlignmentType]; bold?: boolean; color?: string; width?: number }
+      ) =>
         new TableCell({
           ...(shading
             ? { shading: { type: ShadingType.CLEAR, fill: shading, color: 'auto' } }
@@ -176,25 +200,30 @@ export async function GET(request: Request) {
           ],
         })
 
-      const avgColor = e.average >= 10 ? '047857' : 'B91C1C'
+      const avgValue = Number(e?.average ?? 0)
+      const pctValue = Number(e?.percentage ?? 0)
+      const avgColor = avgValue >= 10 ? '047857' : 'B91C1C'
 
       return new TableRow({
         children: [
-          mkCell(rankLabel(e.rank), { align: AlignmentType.CENTER, bold: true }),
-          mkCell(e.lastName, { bold: true }),
-          mkCell(e.firstName),
-          mkCell(e.className, { align: AlignmentType.CENTER }),
-          mkCell(e.average.toFixed(2), { align: AlignmentType.CENTER, bold: true, color: avgColor }),
-          mkCell(`${e.percentage.toFixed(1)} %`, { align: AlignmentType.CENTER }),
-          mkCell(e.mention, { align: AlignmentType.CENTER }),
-          mkCell(e.appreciation, { align: AlignmentType.CENTER }),
+          mkCell(rankLabel(Number(e?.rank ?? idx + 1)), { align: AlignmentType.CENTER, bold: true }),
+          mkCell(String(e?.lastName ?? ''), { bold: true }),
+          mkCell(String(e?.firstName ?? '')),
+          mkCell(String(e?.className ?? ''), { align: AlignmentType.CENTER }),
+          mkCell(avgValue.toFixed(2), { align: AlignmentType.CENTER, bold: true, color: avgColor }),
+          mkCell(`${pctValue.toFixed(1)} %`, { align: AlignmentType.CENTER }),
+          mkCell(String(e?.mention ?? ''), { align: AlignmentType.CENTER }),
+          mkCell(String(e?.appreciation ?? ''), { align: AlignmentType.CENTER }),
         ],
       })
     })
 
     // ---- Summary rows ----
     const summaryCellMargins = { top: 60, bottom: 60, left: 80, right: 80 }
-    const mkSummaryCell = (text: string, opts?: { align?: typeof AlignmentType.CENTER; bold?: boolean; width?: number }) =>
+    const mkSummaryCell = (
+      text: string,
+      opts?: { align?: (typeof AlignmentType)[keyof typeof AlignmentType]; bold?: boolean; width?: number }
+    ) =>
       new TableCell({
         shading: { type: ShadingType.CLEAR, fill: LIGHT_EMERALD, color: 'auto' },
         margins: summaryCellMargins,
@@ -221,7 +250,7 @@ export async function GET(request: Request) {
           mkSummaryCell('MOYENNE DE CLASSE'),
           emptySummaryCell(),
           emptySummaryCell(),
-          mkSummaryCell(s.classAverage.toFixed(2), { align: AlignmentType.CENTER }),
+          mkSummaryCell(Number(s.classAverage ?? 0).toFixed(2), { align: AlignmentType.CENTER }),
           emptySummaryCell(),
           emptySummaryCell(),
           emptySummaryCell(),
@@ -233,7 +262,7 @@ export async function GET(request: Request) {
           mkSummaryCell('TAUX DE RÉUSSITE'),
           emptySummaryCell(),
           emptySummaryCell(),
-          mkSummaryCell(`${s.successRate.toFixed(1)} %`, { align: AlignmentType.CENTER }),
+          mkSummaryCell(`${Number(s.successRate ?? 0).toFixed(1)} %`, { align: AlignmentType.CENTER }),
           emptySummaryCell(),
           emptySummaryCell(),
           emptySummaryCell(),
@@ -245,7 +274,7 @@ export async function GET(request: Request) {
           mkSummaryCell('TOTAL ÉLÈVES'),
           emptySummaryCell(),
           emptySummaryCell(),
-          mkSummaryCell(String(s.totalStudents), { align: AlignmentType.CENTER }),
+          mkSummaryCell(String(Number(s.totalStudents ?? 0)), { align: AlignmentType.CENTER }),
           emptySummaryCell(),
           emptySummaryCell(),
           emptySummaryCell(),
@@ -344,15 +373,18 @@ export async function GET(request: Request) {
 
     // Filename
     const parts = ['proclamation']
-    if (classId) parts.push(data.params.classLabel.replace(/\s+/g, '_'))
-    parts.push(data.params.periodLabel.replace(/\s+/g, '_'))
+    if (classId) {
+      parts.push(String(data?.params?.classLabel || classId).replace(/\s+/g, '_'))
+    }
+    parts.push(String(data?.params?.periodLabel || period).replace(/\s+/g, '_'))
     parts.push(schoolYear)
     const safeName = parts.join('_').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80)
 
-    return new NextResponse(wordBuffer, {
+    return new NextResponse(new Uint8Array(wordBuffer), {
       status: 200,
       headers: {
-        'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'Content-Type':
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         'Content-Disposition': `attachment; filename="${safeName}.docx"`,
       },
     })
