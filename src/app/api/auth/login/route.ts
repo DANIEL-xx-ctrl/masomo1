@@ -7,7 +7,7 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 const SESSION_COOKIE_NAME = 'masomo_session'
-const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7 // 7 jours
+const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7
 
 function getSessionSecret(): string {
   return (
@@ -32,20 +32,15 @@ function createSignedSessionCookieValue(payload: {
   return `${payloadB64}.${sig}`
 }
 
-/**
- * Detect whether the database is PostgreSQL (production on Neon/Vercel)
- * or SQLite (local sandbox).
- */
 function isPostgreSQL(): boolean {
   const url = process.env.DATABASE_URL || ''
   return url.startsWith('postgresql://') || url.startsWith('postgres://')
 }
 
-/** Build the Prisma filter object for a case-insensitive `contains`. */
 function ciContains(value: string): Record<string, unknown> {
   return isPostgreSQL()
     ? { contains: value, mode: 'insensitive' as const }
-    : { contains: value } // SQLite is already case-insensitive for ASCII
+    : { contains: value }
 }
 
 function isDatabaseConnectionError(error: unknown): boolean {
@@ -53,7 +48,16 @@ function isDatabaseConnectionError(error: unknown): boolean {
   const code = String(err?.code || '')
   const msg = String(err?.message || '').toLowerCase()
   return (
-    ['P1000', 'P1001', 'P1002', 'P1017', '28P01', 'ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT'].includes(code) ||
+    [
+      'P1000',
+      'P1001',
+      'P1002',
+      'P1017',
+      '28P01',
+      'ECONNREFUSED',
+      'ENOTFOUND',
+      'ETIMEDOUT',
+    ].includes(code) ||
     msg.includes('password authentication failed') ||
     msg.includes('authentication failed') ||
     msg.includes("can't reach database server") ||
@@ -94,8 +98,6 @@ function attachSessionCookieAndHeaders(
 export async function POST(request: Request) {
   try {
     const body = await request.json()
-    // Trim the identifier and password to avoid whitespace-related mismatches
-    // (e.g. mobile keyboards sometimes add a trailing space).
     const email = typeof body.email === 'string' ? body.email.trim() : body.email
     const password = typeof body.password === 'string' ? body.password.trim() : body.password
     const { institutionId } = body
@@ -107,7 +109,6 @@ export async function POST(request: Request) {
       )
     }
 
-    // 1. SuperAdmin login (super admins always log in by email)
     const superAdmin = await db.superAdmin.findUnique({ where: { email } })
     if (superAdmin) {
       if (!superAdmin.active) {
@@ -150,7 +151,6 @@ export async function POST(request: Request) {
       })
     }
 
-    // 2. Regular User login — email, id, username, userCode, full name
     const userInclude = {
       student: true,
       teacher: true,
@@ -187,7 +187,7 @@ export async function POST(request: Request) {
             include: userInclude,
           })
         } catch {
-          // Invalid id format — ignore and continue to next fallback
+          // Format d'ID non valide — passer au repli suivant
         }
       }
     }
@@ -291,7 +291,6 @@ export async function POST(request: Request) {
       message: 'Connexion réussie',
     })
 
-    // Assure que le cookie store Next.js est également synchronisé
     await cookies()
     return attachSessionCookieAndHeaders(response, {
       id: String(user.id),
