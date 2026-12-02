@@ -1,5 +1,8 @@
 import { db } from '@/lib/db'
 
+/** Max total annuel pour le calcul des pourcentages de proclamation. */
+export const ANNUAL_MAX_TOTAL = 3600
+
 export interface ProclamationFilterOptions {
   schoolYear: string
   period?: string
@@ -205,4 +208,30 @@ export async function applyProclamationFilters(
   data.stats = recomputeStats(entries, data.stats)
 
   return data
+}
+
+/**
+ * Applique le rang en gérant les égalités (tie-breaking).
+ * Les entries doivent avoir un champ `total`. Les entries avec le même
+ * total reçoivent le même rang.
+ */
+export function applyTieRanks<T extends { total: number; rank?: number }>(
+  entries: T[]
+): T[] {
+  if (!entries || entries.length === 0) return entries
+
+  const sorted = [...entries].sort((a, b) => b.total - a.total)
+
+  let currentRank = 1
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i].total === sorted[i - 1].total) {
+      // Same total → same rank
+      sorted[i].rank = sorted[i - 1].rank
+    } else {
+      sorted[i].rank = currentRank
+    }
+    currentRank++
+  }
+
+  return sorted
 }
