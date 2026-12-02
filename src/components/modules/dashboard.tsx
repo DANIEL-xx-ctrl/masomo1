@@ -441,15 +441,15 @@ export default function Dashboard() {
       className="space-y-6"
     >
       {/* ===== 6 Stat Cards — 3x2 grid on desktop, 2 on tablet, 1 on mobile ===== */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {/* Total Élèves — emerald */}
         <motion.div variants={itemVariants}>
-          <Card className="overflow-hidden border-l-4 border-l-emerald-500 hover:shadow-md transition-shadow h-full">
-            <CardContent className="p-6 flex flex-col justify-between h-full min-h-[160px]">
+          <Card className="group relative overflow-hidden bg-gradient-to-br from-emerald-500/15 via-emerald-500/5 to-transparent border border-emerald-500/20 backdrop-blur-md hover:shadow-xl hover:shadow-emerald-500/10 hover:-translate-y-1 hover:scale-[1.03] transition-all duration-300 cursor-default">
+            <CardContent className="p-4 flex flex-col justify-between h-full">
               <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-muted-foreground font-medium">Total Élèves</p>
-                  <p className="text-3xl font-bold mt-1">{stats.totalStudents}</p>
+              <div className="flex-1 min-w-0">
+                <p className="text-xs text-muted-foreground font-medium">Total Élèves</p>
+                <p className="text-2xl font-bold mt-0.5">{stats.totalStudents}</p>
                   {(() => {
                     const nonActive =
                       (statusCases.studentCounts.abandoned || 0) +
@@ -463,11 +463,11 @@ export default function Dashboard() {
                     ) : null
                   })()}
                 </div>
-                <div className="w-12 h-12 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 flex items-center justify-center">
-                  <Users className="w-6 h-6 text-emerald-600" />
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-500/30 to-emerald-500/10 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform duration-300">
+                  <Users className="w-8 h-8 text-emerald-600" />
                 </div>
               </div>
-              <div className="flex items-center gap-1 mt-3 text-xs text-emerald-600">
+              <div className="flex items-center gap-1 mt-2 text-xs text-emerald-600">
                 <ArrowUpRight className="w-3 h-3" />
                 <span>+{Math.round(stats.totalStudents * 0.05)} ce mois</span>
               </div>
@@ -477,12 +477,12 @@ export default function Dashboard() {
 
         {/* Total Enseignants — purple */}
         <motion.div variants={itemVariants}>
-          <Card className="overflow-hidden border-l-4 border-l-purple-500 hover:shadow-md transition-shadow h-full">
-            <CardContent className="p-6 flex flex-col justify-between h-full min-h-[160px]">
+          <Card className="group relative overflow-hidden bg-gradient-to-br from-purple-500/15 via-purple-500/5 to-transparent border border-purple-500/20 backdrop-blur-md hover:shadow-xl hover:shadow-purple-500/10 hover:-translate-y-1 hover:scale-[1.03] transition-all duration-300 cursor-default">
+            <CardContent className="p-4 flex flex-col justify-between h-full">
               <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-muted-foreground font-medium">Total Enseignants</p>
-                  <p className="text-3xl font-bold mt-1">{stats.totalTeachers}</p>
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs text-muted-foreground font-medium">Total Enseignants</p>
+                  <p className="text-2xl font-bold mt-0.5">{stats.totalTeachers}</p>
                   {(() => {
                     const nonActive =
                       (statusCases.teacherCounts.abandoned || 0) +
@@ -500,8 +500,8 @@ export default function Dashboard() {
                     ) : null
                   })()}
                 </div>
-                <div className="w-12 h-12 rounded-xl bg-purple-50 dark:bg-purple-950/50 flex items-center justify-center">
-                  <GraduationCap className="w-6 h-6 text-purple-600" />
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-purple-500/30 to-purple-500/10 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform duration-300">
+                  <GraduationCap className="w-8 h-8 text-purple-600" />
                 </div>
               </div>
               <div className="flex flex-col gap-1.5 mt-3">
@@ -542,18 +542,18 @@ export default function Dashboard() {
 
         {/* Total Classes — amber */}
         <motion.div variants={itemVariants}>
-          <Card className="overflow-hidden border-l-4 border-l-amber-500 hover:shadow-md transition-shadow h-full">
-            <CardContent className="p-6 flex flex-col justify-between h-full min-h-[160px]">
+          <Card className="group relative overflow-hidden bg-gradient-to-br from-amber-500/15 via-amber-500/5 to-transparent border border-amber-500/20 backdrop-blur-md hover:shadow-xl hover:shadow-amber-500/10 hover:-translate-y-1 hover:scale-[1.03] transition-all duration-300 cursor-default">
+            <CardContent className="p-4 flex flex-col justify-between h-full">
               <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-muted-foreground font-medium">Total Classes</p>
-                  <p className="text-3xl font-bold mt-1">{stats.totalClasses}</p>
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs text-muted-foreground font-medium">Total Classes</p>
+                  <p className="text-2xl font-bold mt-0.5">{stats.totalClasses}</p>
                 </div>
-                <div className="w-12 h-12 rounded-xl bg-amber-50 dark:bg-amber-950/50 flex items-center justify-center">
-                  <School className="w-6 h-6 text-amber-600" />
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-500/30 to-amber-500/10 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform duration-300">
+                  <School className="w-8 h-8 text-amber-600" />
                 </div>
               </div>
-              <div className="flex items-center gap-1 mt-3 text-xs text-amber-600">
+              <div className="flex items-center gap-1 mt-2 text-xs text-amber-600">
                 <School className="w-3 h-3" />
                 <span>Capacité moyenne {avgCapacity}</span>
               </div>
@@ -564,18 +564,18 @@ export default function Dashboard() {
         {/* Revenus Total — teal (admin only) */}
         {isAdmin && (
         <motion.div variants={itemVariants}>
-          <Card className="overflow-hidden border-l-4 border-l-teal-500 hover:shadow-md transition-shadow h-full">
-            <CardContent className="p-6 flex flex-col justify-between h-full min-h-[160px]">
+          <Card className="group relative overflow-hidden bg-gradient-to-br from-teal-500/15 via-teal-500/5 to-transparent border border-teal-500/20 backdrop-blur-md hover:shadow-xl hover:shadow-teal-500/10 hover:-translate-y-1 hover:scale-[1.03] transition-all duration-300 cursor-default">
+            <CardContent className="p-4 flex flex-col justify-between h-full">
               <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-muted-foreground font-medium">Revenus Total</p>
-                  <p className="text-3xl font-bold mt-1">{formatCurrency(stats.totalRevenue)}</p>
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs text-muted-foreground font-medium">Revenus Total</p>
+                  <p className="text-2xl font-bold mt-0.5">{formatCurrency(stats.totalRevenue)}</p>
                 </div>
-                <div className="w-12 h-12 rounded-xl bg-teal-50 dark:bg-teal-950/50 flex items-center justify-center">
-                  <CreditCard className="w-6 h-6 text-teal-600" />
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-teal-500/30 to-teal-500/10 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform duration-300">
+                  <CreditCard className="w-8 h-8 text-teal-600" />
                 </div>
               </div>
-              <div className="flex items-center gap-1 mt-3 text-xs text-teal-600">
+              <div className="flex items-center gap-1 mt-2 text-xs text-teal-600">
                 <CreditCard className="w-3 h-3" />
                 <span>En attente: {formatCurrency(stats.pendingRevenue)}</span>
               </div>
@@ -587,18 +587,18 @@ export default function Dashboard() {
         {/* Personnel — cyan (admin: in main grid; non-admin: in sub-grid below) */}
         {isAdmin && (
         <motion.div variants={itemVariants}>
-          <Card className="overflow-hidden border-l-4 border-l-cyan-500 hover:shadow-md transition-shadow h-full">
-            <CardContent className="p-6 flex flex-col justify-between h-full min-h-[160px]">
+          <Card className="group relative overflow-hidden bg-gradient-to-br from-cyan-500/15 via-cyan-500/5 to-transparent border border-cyan-500/20 backdrop-blur-md hover:shadow-xl hover:shadow-cyan-500/10 hover:-translate-y-1 hover:scale-[1.03] transition-all duration-300 cursor-default">
+            <CardContent className="p-4 flex flex-col justify-between h-full">
               <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-muted-foreground font-medium">Personnel</p>
-                  <p className="text-3xl font-bold mt-1">{stats.totalStaff}</p>
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs text-muted-foreground font-medium">Personnel</p>
+                  <p className="text-2xl font-bold mt-0.5">{stats.totalStaff}</p>
                 </div>
-                <div className="w-12 h-12 rounded-xl bg-cyan-50 dark:bg-cyan-950/50 flex items-center justify-center">
-                  <Briefcase className="w-6 h-6 text-cyan-600" />
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-cyan-500/30 to-cyan-500/10 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform duration-300">
+                  <Briefcase className="w-8 h-8 text-cyan-600" />
                 </div>
               </div>
-              <div className="flex items-center gap-1 mt-3 text-xs text-cyan-600">
+              <div className="flex items-center gap-1 mt-2 text-xs text-cyan-600">
                 <Briefcase className="w-3 h-3" />
                 <span>{staffFunctions} fonction{staffFunctions > 1 ? 's' : ''}</span>
               </div>
@@ -610,18 +610,18 @@ export default function Dashboard() {
         {/* Total Parents — pink/rose (admin: in main grid; non-admin: in sub-grid below) */}
         {isAdmin && (
         <motion.div variants={itemVariants}>
-          <Card className="overflow-hidden border-l-4 border-l-rose-500 hover:shadow-md transition-shadow h-full">
-            <CardContent className="p-6 flex flex-col justify-between h-full min-h-[160px]">
+          <Card className="group relative overflow-hidden bg-gradient-to-br from-rose-500/15 via-rose-500/5 to-transparent border border-rose-500/20 backdrop-blur-md hover:shadow-xl hover:shadow-rose-500/10 hover:-translate-y-1 hover:scale-[1.03] transition-all duration-300 cursor-default">
+            <CardContent className="p-4 flex flex-col justify-between h-full">
               <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-muted-foreground font-medium">Total Parents</p>
-                  <p className="text-3xl font-bold mt-1">{stats.totalParents}</p>
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs text-muted-foreground font-medium">Total Parents</p>
+                  <p className="text-2xl font-bold mt-0.5">{stats.totalParents}</p>
                 </div>
-                <div className="w-12 h-12 rounded-xl bg-rose-50 dark:bg-rose-950/50 flex items-center justify-center">
-                  <Heart className="w-6 h-6 text-rose-600" />
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-rose-500/30 to-rose-500/10 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform duration-300">
+                  <Heart className="w-8 h-8 text-rose-600" />
                 </div>
               </div>
-              <div className="flex items-center gap-1 mt-3 text-xs text-rose-600">
+              <div className="flex items-center gap-1 mt-2 text-xs text-rose-600">
                 <Heart className="w-3 h-3" />
                 <span>{stats.totalParents} contacts enregistrés</span>
               </div>
@@ -639,18 +639,18 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
         {/* Personnel — cyan */}
         <motion.div variants={itemVariants}>
-          <Card className="overflow-hidden border-l-4 border-l-cyan-500 hover:shadow-md transition-shadow h-full">
-            <CardContent className="p-6 flex flex-col justify-between h-full min-h-[160px]">
+          <Card className="group relative overflow-hidden bg-gradient-to-br from-cyan-500/15 via-cyan-500/5 to-transparent border border-cyan-500/20 backdrop-blur-md hover:shadow-xl hover:shadow-cyan-500/10 hover:-translate-y-1 hover:scale-[1.03] transition-all duration-300 cursor-default">
+            <CardContent className="p-4 flex flex-col justify-between h-full">
               <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-muted-foreground font-medium">Personnel</p>
-                  <p className="text-3xl font-bold mt-1">{stats.totalStaff}</p>
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs text-muted-foreground font-medium">Personnel</p>
+                  <p className="text-2xl font-bold mt-0.5">{stats.totalStaff}</p>
                 </div>
-                <div className="w-12 h-12 rounded-xl bg-cyan-50 dark:bg-cyan-950/50 flex items-center justify-center">
-                  <Briefcase className="w-6 h-6 text-cyan-600" />
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-cyan-500/30 to-cyan-500/10 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform duration-300">
+                  <Briefcase className="w-8 h-8 text-cyan-600" />
                 </div>
               </div>
-              <div className="flex items-center gap-1 mt-3 text-xs text-cyan-600">
+              <div className="flex items-center gap-1 mt-2 text-xs text-cyan-600">
                 <Briefcase className="w-3 h-3" />
                 <span>{staffFunctions} fonction{staffFunctions > 1 ? 's' : ''}</span>
               </div>
@@ -660,18 +660,18 @@ export default function Dashboard() {
 
         {/* Total Parents — pink/rose */}
         <motion.div variants={itemVariants}>
-          <Card className="overflow-hidden border-l-4 border-l-rose-500 hover:shadow-md transition-shadow h-full">
-            <CardContent className="p-6 flex flex-col justify-between h-full min-h-[160px]">
+          <Card className="group relative overflow-hidden bg-gradient-to-br from-rose-500/15 via-rose-500/5 to-transparent border border-rose-500/20 backdrop-blur-md hover:shadow-xl hover:shadow-rose-500/10 hover:-translate-y-1 hover:scale-[1.03] transition-all duration-300 cursor-default">
+            <CardContent className="p-4 flex flex-col justify-between h-full">
               <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-muted-foreground font-medium">Total Parents</p>
-                  <p className="text-3xl font-bold mt-1">{stats.totalParents}</p>
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs text-muted-foreground font-medium">Total Parents</p>
+                  <p className="text-2xl font-bold mt-0.5">{stats.totalParents}</p>
                 </div>
-                <div className="w-12 h-12 rounded-xl bg-rose-50 dark:bg-rose-950/50 flex items-center justify-center">
-                  <Heart className="w-6 h-6 text-rose-600" />
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-rose-500/30 to-rose-500/10 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform duration-300">
+                  <Heart className="w-8 h-8 text-rose-600" />
                 </div>
               </div>
-              <div className="flex items-center gap-1 mt-3 text-xs text-rose-600">
+              <div className="flex items-center gap-1 mt-2 text-xs text-rose-600">
                 <Heart className="w-3 h-3" />
                 <span>{stats.totalParents} contacts enregistrés</span>
               </div>
