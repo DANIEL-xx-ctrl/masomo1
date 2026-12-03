@@ -2793,6 +2793,28 @@ export async function renderBulletinFromTemplate(params: {
   // 12f. Écrire le workbook modifié en buffer avec ExcelJS.
   //      ExcelJS préserve les styles, bordures, fusions, largeurs de colonnes
   //      du template original — contrairement à SheetJS qui les perd.
+  // ⚠ Fix FINAL: aligner tous les titres de domaine à GAUCHE.
+  // Les titres "DOMAINE DES LANGUES", "DOMAINE DES MATHS", etc. sont dans
+  // des cellules fusionnées (A:V) avec alignement CENTER par défaut du template.
+  // On les passe à LEFT pour qu'ils s'affichent au début de la ligne.
+  if (bulletinWsExceljs) {
+    bulletinWsExceljs.eachRow({ includeEmpty: true }, (row, rowNum) => {
+      if (rowNum < 11) return
+      const aCell = row.getCell(1)
+      if (aCell.value) {
+        let aStr = ''
+        if (typeof aCell.value === 'object' && 'result' in aCell.value) {
+          aStr = String((aCell.value as { result?: unknown }).result ?? '')
+        } else if (typeof aCell.value === 'string') {
+          aStr = aCell.value
+        }
+        if (aStr.toUpperCase().includes('DOMAINE') || aStr.toUpperCase().includes('DOMIANE')) {
+          aCell.alignment = { horizontal: 'left', vertical: 'middle' }
+        }
+      }
+    })
+  }
+
   console.log('[BULLETIN_RENDER] Writing modified workbook with ExcelJS (preserves styles)...')
   const exceljsBuffer = await exceljsWb.xlsx.writeBuffer({
     filename: 'bulletin.xlsx',
