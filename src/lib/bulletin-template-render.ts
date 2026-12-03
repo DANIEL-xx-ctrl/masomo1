@@ -1061,10 +1061,15 @@ async function fillBulletinSheetDirectly(
     }
     seenCourseNames.add(normColA)
     // Essayer de matcher avec une matière DB
-    // Trouver la matière DB correspondante (non encore utilisée, avec notes)
-    // ⚠ IMPORTANT : Préférer les matières avec maxTJ NON-NULL (sinon on tombe
-    // sur des duplicates "Ed. phys. & sportive" avec maxTJ=null qui donnent
-    // une valeur par défaut de 20 au lieu de la vraie valeur 10).
+    // ⚠ IMPORTANT : L'ordre des fallbacks est crucial pour éviter qu'une matière
+    // non-matchée (ex: "Ed. phys. & sportive") vole la place d'une autre (ex: "Religion").
+    // Ordre:
+    //   1. Match exact par nom + notes + maxTJ non-null
+    //   2. Match exact par nom + notes (sans condition maxTJ)
+    //   3. Match exact par nom SANS notes (garantit que "Religion" → "Religion")
+    //   4. Fuzzy match + notes + maxTJ non-null
+    //   5. Fuzzy match + notes
+    //   6. Dernier fallback: première matière avec notes non utilisée
     let bestSubj = allDbSubjects.find(s => {
       const ns = normalize(s.name)
       return !usedSubjectIds.has(s.id) && ns === normColA && gradesBySubject.has(s.id) && s.maxTJ !== null && s.maxTJ !== undefined
@@ -1074,6 +1079,22 @@ async function fillBulletinSheetDirectly(
       bestSubj = allDbSubjects.find(s => {
         const ns = normalize(s.name)
         return !usedSubjectIds.has(s.id) && ns === normColA && gradesBySubject.has(s.id)
+      })
+    }
+    if (!bestSubj) {
+      // ⚠ Third try : exact match par nom SANS exiger de notes.
+      // Ceci garantit que "Religion" → "Religion" même si les notes ne sont pas
+      // liées à ce subjectId précis. Empêche "Ed. phys." de voler "Religion".
+      bestSubj = allDbSubjects.find(s => {
+        const ns = normalize(s.name)
+        return !usedSubjectIds.has(s.id) && ns === normColA && s.maxTJ !== null && s.maxTJ !== undefined
+      })
+    }
+    if (!bestSubj) {
+      // Fourth try : exact match par nom sans notes ni maxTJ
+      bestSubj = allDbSubjects.find(s => {
+        const ns = normalize(s.name)
+        return !usedSubjectIds.has(s.id) && ns === normColA
       })
     }
     if (!bestSubj) {
@@ -1746,6 +1767,20 @@ async function fillBulletinSheetDirectly(
       const cell = row.getCell(col)
       if (cell.value !== null && cell.value !== undefined) {
         cell.value = null
+      }
+    }
+    // ⚠ Fix: aligner les titres de domaine à GAUCHE (col A)
+    // Les titres comme "DOMAINE DES LANGUES" s'affichaient à droite
+    const aCell = row.getCell(1)
+    if (aCell.value) {
+      let aStr = ''
+      if (typeof aCell.value === 'object' && 'result' in aCell.value) {
+        aStr = String((aCell.value as { result?: unknown }).result ?? '')
+      } else if (typeof aCell.value === 'string') {
+        aStr = aCell.value
+      }
+      if (aStr.toUpperCase().includes('DOMAINE') || aStr.toUpperCase().includes('DOMIANE')) {
+        aCell.alignment = { horizontal: 'left', vertical: 'middle' }
       }
     }
   })
