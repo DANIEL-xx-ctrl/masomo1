@@ -1749,6 +1749,31 @@ async function fillBulletinSheetDirectly(
     }
   })
 
+  // ⚠ Arrondir TOUTES les valeurs numériques à 2 décimales pour éviter
+  // le dépassement de caractères dans les cellules (ex: 15.700000000000001)
+  bulletinWs.eachRow({ includeEmpty: true }, (row, rowNum) => {
+    if (rowNum < 11) return // Skip headers (rows 1-10)
+    for (let col = 2; col <= 22; col++) {
+      const cell = row.getCell(col)
+      const v = cell.value
+      if (v === null || v === undefined) continue
+      // Valeur numérique simple
+      if (typeof v === 'number') {
+        cell.value = Math.round(v * 100) / 100
+        continue
+      }
+      // Objet avec formule et résultat
+      if (typeof v === 'object' && v !== null && 'result' in v) {
+        const r = (v as { result?: unknown }).result
+        if (typeof r === 'number') {
+          const rounded = Math.round(r * 100) / 100
+          // Remplacer par la valeur arrondie (supprime la formule)
+          cell.value = rounded
+        }
+      }
+    }
+  })
+
   console.log('[BULLETIN_FILL] Done')
 }
 
@@ -1975,7 +2000,7 @@ export async function renderBulletinFromTemplate(params: {
       }
     }
   }
-  computedAnnualTotal = Math.round(computedAnnualTotal * 10) / 10
+  computedAnnualTotal = Math.round(computedAnnualTotal * 100) / 100
   console.log(`[BULLETIN_RENDER] Computed annual total from matched subjects: ${computedAnnualTotal} (gradesInserted=${gradesInserted})`)
 
   // 12. ⚠ CRITIQUE — Utiliser ExcelJS pour modifier le template (pas SheetJS).
