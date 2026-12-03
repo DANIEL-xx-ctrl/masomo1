@@ -1484,28 +1484,29 @@ async function fillBulletinSheetDirectly(
       totauxRow.commit()
       console.log(`[BULLETIN_FILL] TOTAUX row ${totauxRowNum}: summed ${rowsToSumForTotaux.length} rows (${sousTotalsToRecalc.length} sous-totaux + ${isolatedCourseRows.length} isolés)`)
 
-      // ⚠ SPÉCIAL 3ème : TOTAUX et MAXIMA GENERAUX doivent être IDENTIQUES.
-      // Pour le 3ème :
-      //   - MAX cols (B, E, G, K, M, Q, S, U) = valeurs FIXES
-      //       B = 300  (MAX per, pour toutes les périodes C/D/I/J/O/P)
-      //       E/K/Q = 600 (MAX EX, pour tous les examens F/L/R)
-      //       G/M/S = 1200 (MAX TRIM, pour tous les trimestres H/N/T)
-      //       U = 3600 (MAX ANNUEL, pour V)
+      // ⚠ SPÉCIAL PRIMAIRE (niveaux 3-6) : TOTAUX et MAXIMA GENERAUX doivent
+      // être IDENTIQUES. Pour chaque type de colonne :
+      //   - MAX cols (B, E, G, K, M, Q, S, U) = valeurs CALCULÉES depuis les
+      //     maxTJ du template (totalMaxTJ, totalMaxEX, totalMaxTRIM, totalMaxAnnuel)
       //   - NOTES cols (C, D, F, H, I, J, L, N, O, P, R, T, V) = COPIÉES de TOTAUX
-      //     (PTS OBT = sommes des notes réelles)
       // On ÉCRIT ces valeurs dans MAXIMA GENERAUX ET TOTAUX (les deux lignes
       // correspondent exactement).
-      if (level === 3 && maximaRowNum > 0) {
-        // Map : chaque MAX col → sa valeur fixe
+      //
+      // Valeurs calculées (différentes selon le niveau) :
+      //   3ème/4ème : maxTJ=300, maxEX=600, maxTRIM=1200, maxAnnuel=3600
+      //   5ème      : maxTJ=310, maxEX=620, maxTRIM=1240, maxAnnuel=3720
+      //   6ème      : maxTJ=calculé, etc.
+      if ((level === 3 || level === 4 || level === 5 || level === 6) && maximaRowNum > 0) {
+        // Map : chaque MAX col → sa valeur calculée
         const fixedMaxByCol: { [col: number]: number } = {
-          2: 300,   // B = MAX per
-          5: 600,   // E = MAX EX T1
-          7: 1200,  // G = MAX TRIM T1
-          11: 600,  // K = MAX EX T2
-          13: 1200, // M = MAX TRIM T2
-          17: 600,  // Q = MAX EX T3
-          19: 1200, // S = MAX TRIM T3
-          21: 3600, // U = MAX ANNUEL
+          2: totalMaxTJ,          // B = MAX per
+          5: totalMaxEX,          // E = MAX EX T1
+          7: totalMaxTRIM,        // G = MAX TRIM T1
+          11: totalMaxEX,         // K = MAX EX T2
+          13: totalMaxTRIM,       // M = MAX TRIM T2
+          17: totalMaxEX,         // Q = MAX EX T3
+          19: totalMaxTRIM,       // S = MAX TRIM T3
+          21: totalMaxAnnuel,     // U = MAX ANNUEL
         }
         // NOTES cols à recopier de TOTAUX → MAXIMA GENERAL
         const notesColsToCopy = [3, 4, 6, 8, 9, 10, 12, 14, 15, 16, 18, 20, 22]
