@@ -1227,12 +1227,17 @@ async function fillBulletinSheetDirectly(
       }
       console.log(`[BULLETIN_FILL] Row ${rowNum}: "${colAStr}" → matched "${bestSubj.name}"`)
     } else {
-      // Si on était après LECT mais que la matière n'est pas matchée,
-      // on reset quand même le flag pour ne pas affecter la prochaine matière
+      // ⚠ Même si la matière n'est pas matchée dans la DB, on l'ajoute quand même
+      // au sous-total / cours isolés pour que le maxTJ (col B) soit compté dans
+      // le sous-total et le MAXIMA GENERAUX. Sans ça, le sous-total et le MAXIMA
+      // seraient incorrects (ex: Religion manquant → sous-total=20 au lieu de 30).
       if (isAfterLECTSubTitle) {
+        isolatedCourseRows.push(rowNum)
         isAfterLECTSubTitle = false
+      } else {
+        courseRowsForSousTotal.push(rowNum)
       }
-      console.log(`[BULLETIN_FILL] Row ${rowNum}: "${colAStr}" → NO MATCH`)
+      console.log(`[BULLETIN_FILL] Row ${rowNum}: "${colAStr}" → NO MATCH (added to sous-total for maxTJ)`)
     }
   }
 
@@ -1290,9 +1295,9 @@ async function fillBulletinSheetDirectly(
         }
         sum += numVal
       }
-      // Si au moins une valeur numérique → écrire la somme
+      // Si au moins une valeur numérique → écrire la somme (arrondie à 2 décimales)
       // Sinon → null (cellule vide, pas 0)
-      row.getCell(col).value = hasValue ? sum : null
+      row.getCell(col).value = hasValue ? Math.round(sum * 100) / 100 : null
     }
     row.commit()
     console.log(`[BULLETIN_FILL] Sous-Total row ${st.rowNum}: recalculated with ${st.courseRows.length} course rows`)
@@ -1465,7 +1470,7 @@ async function fillBulletinSheetDirectly(
           sum += numVal
         }
         const tCell = totauxRow.getCell(col)
-        tCell.value = hasValue ? Math.round(sum * 10) / 10 : null
+        tCell.value = hasValue ? Math.round(sum * 100) / 100 : null
         // ⚠ Réduire la police pour TOTAUX (les valeurs sont grandes)
         tCell.font = { size: 7, bold: true }
         tCell.alignment = { horizontal: 'center', vertical: 'middle' }
