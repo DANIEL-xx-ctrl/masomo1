@@ -1111,13 +1111,12 @@ async function fillBulletinSheetDirectly(
         return !usedSubjectIds.has(s.id) && ns.length > 3 && (normColA.includes(ns) || ns.includes(normColA)) && gradesBySubject.has(s.id)
       })
     }
-    if (!bestSubj) {
-      // Dernier fallback : première matière avec notes non utilisée (préférer maxTJ non-null)
-      bestSubj = allDbSubjects.find(s => !usedSubjectIds.has(s.id) && gradesBySubject.has(s.id) && s.maxTJ !== null && s.maxTJ !== undefined)
-      if (!bestSubj) {
-        bestSubj = allDbSubjects.find(s => !usedSubjectIds.has(s.id) && gradesBySubject.has(s.id))
-      }
-    }
+    // ⚠ SUPPRIMÉ : le "dernier fallback" (any subject with grades) causait des
+    // matchs incorrects. Ex: "Art plastique" (sans notes) matchait à "Art dramatique"
+    // (avec notes), puis "Art dramatique" matchait à "Religion", laissant Religion
+    // sans match → notes de Religion absentes du bulletin.
+    // Maintenant, si aucune matière avec un nom similaire n'est trouvée, la ligne
+    // reste sans match mais est quand même ajoutée au sous-total pour le maxTJ.
 
     if (bestSubj) {
       usedSubjectIds.add(bestSubj.id)
