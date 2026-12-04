@@ -105,6 +105,10 @@ async function extractSubjectsFromTemplate(
     // Detect domain headers
     if (upperA.includes('DOMAINE') || upperA.includes('DOMIANE')) {
       currentTitle = aStr.trim()
+      // ⚠ Réinitialiser le subtitle quand on change de domaine.
+      // Sinon le subtitle du domaine précédent (ex: TECHNOLOGIE) reste
+      // actif pour le nouveau domaine (ex: DEVELOPPEMENT PERSONNEL).
+      currentSubtitle = null
       continue
     }
 
