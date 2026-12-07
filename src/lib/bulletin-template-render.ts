@@ -2822,13 +2822,14 @@ export async function renderBulletinFromTemplate(params: {
   console.log('[BULLETIN_RENDER] addFullCalcOnLoad appliqué au buffer de sortie')
   console.log('[BULLETIN_RENDER] Taille du buffer final:', outBuffer.length, 'octets (template original:', xlsxBuffer.length, 'octets)')
 
-  // ⚠ Extraire MAXIMA directement depuis la feuille BULLETIN rendue.
-  // Le total (annualTotal) est calculé depuis les matières matched (computedAnnualTotal),
-  // PAS depuis le TOTAUX du BULLETIN (qui utilise un matching différent).
-  // Le max (annualMax) est lu depuis MAXIMA col U (3600 pour le 3ème).
-  let annualTotal = computedAnnualTotal
+  // ⚠ Extraire TOTAUX et MAXIMA directement depuis la feuille BULLETIN rendue.
+  // On lit le TOTAUX col V (22) et le MAXIMA col U (21) APRÈS que
+  // fillBulletinSheetDirectly a calculé les totaux — ce sont les MÊMES valeurs
+  // que celles affichées dans le bulletin visualisé/exporté.
+  let annualTotal = 0
   let annualMax = 0
   if (bulletinWsExceljs) {
+    let totauxRowNum = -1
     let maximaRowNum = -1
     for (let r = 11; r <= bulletinWsExceljs.rowCount; r++) {
       const aVal = bulletinWsExceljs.getRow(r).getCell(1).value
@@ -2841,19 +2842,33 @@ export async function renderBulletinFromTemplate(params: {
         }
       }
       const upper = aStr.toUpperCase().trim()
+      if (upper === 'TOTAUX' || (upper.includes('TOTAUX') && !upper.includes('MAXIMA'))) {
+        totauxRowNum = r
+      }
       if (upper.includes('MAXIMA') && (upper.includes('GENERAL') || upper.includes('GENERAUX'))) {
         maximaRowNum = r
         break
       }
     }
+    // Lire TOTAUX col V (22) = total obtenu annuel
+    if (totauxRowNum > 0) {
+      const vVal = bulletinWsExceljs.getRow(totauxRowNum).getCell(22).value
+      if (typeof vVal === 'number') annualTotal = vVal
+      else if (vVal !== null && typeof vVal === 'object' && 'result' in vVal) {
+        annualTotal = Number((vVal as { result?: unknown }).result) || 0
+      }
+    }
+    // Lire MAXIMA col U (21) = max annuel
     if (maximaRowNum > 0) {
-      const uVal = bulletinWsExceljs.getRow(maximaRowNum).getCell(21).value // col U
+      const uVal = bulletinWsExceljs.getRow(maximaRowNum).getCell(21).value
       if (typeof uVal === 'number') annualMax = uVal
       else if (uVal !== null && typeof uVal === 'object' && 'result' in uVal) {
         annualMax = Number((uVal as { result?: unknown }).result) || 0
       }
     }
-    console.log(`[BULLETIN_RENDER] annualTotal=${annualTotal} (from matched subjects), annualMax=${annualMax} (from MAXIMA row ${maximaRowNum})`)
+    // Fallback: si TOTAUX est 0, utiliser computedAnnualTotal
+    if (annualTotal === 0) annualTotal = computedAnnualTotal
+    console.log(`[BULLETIN_RENDER] annualTotal=${annualTotal} (from TOTAUX row ${totauxRowNum} col V), annualMax=${annualMax} (from MAXIMA row ${maximaRowNum} col U)`)
   }
 
   return {
