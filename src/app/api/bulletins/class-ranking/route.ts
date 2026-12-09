@@ -626,17 +626,35 @@ export async function GET(request: Request) {
       }
     }
 
-    ranking.sort((a, b) =>
-      b.total !== a.total
-        ? b.total - a.total
-        : `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`)
-    )
+    // ⚠ Arrondir les totaux à 2 décimales AVANT le tri et la comparaison
+    // pour éviter les problèmes de précision flottante (ex: 2624.1 vs 2624.1000001)
+    for (const r of ranking) {
+      r.total = Math.round(r.total * 100) / 100
+      r.percentage = Math.round(r.percentage * 100) / 100
+    }
 
+    ranking.sort((a, b) => {
+      // Comparer par total arrondi à 2 décimales
+      const aTotal = Math.round(a.total * 100) / 100
+      const bTotal = Math.round(b.total * 100) / 100
+      if (bTotal !== aTotal) return bTotal - aTotal
+      // Tie-break alphabétique
+      return `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`)
+    })
+
+    // ⚠ Attribution des rangs avec gestion des égalités (tie-breaking)
+    // Les élèves avec le MÊME total arrondi à 2 décimales reçoivent le MÊME rang
     for (let i = 0; i < ranking.length; i++) {
-      if (i > 0 && ranking[i].total === ranking[i - 1].total) {
-        ranking[i].rank = ranking[i - 1].rank
+      if (i > 0) {
+        const prevTotal = Math.round(ranking[i - 1].total * 100) / 100
+        const currTotal = Math.round(ranking[i].total * 100) / 100
+        if (currTotal === prevTotal) {
+          ranking[i].rank = ranking[i - 1].rank
+        } else {
+          ranking[i].rank = i + 1
+        }
       } else {
-        ranking[i].rank = i + 1
+        ranking[i].rank = 1
       }
     }
 
