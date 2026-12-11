@@ -108,8 +108,51 @@ export async function renderExcelToHtml(
   for (let r = 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r)
     if (!row) continue
+
+    // ⚠ Détecter les titres de DOMAINE et les rendre comme en-têtes de section
+    // au-dessus de leur sous-titre (ex: DOMAINE DES LANGUES au-dessus de
+    // LANGUES CONGOLAISES). Évite le débordement du texte centré.
+    let isDomainHeader = false
+    const aCell = row.getCell(1)
+    if (aCell && aCell.value) {
+      let aStr = ''
+      if (typeof aCell.value === 'object' && 'result' in aCell.value) {
+        aStr = String((aCell.value as { result?: unknown }).result ?? '')
+      } else if (typeof aCell.value === 'string') {
+        aStr = aCell.value
+      }
+      if (aStr.toUpperCase().includes('DOMAINE') || aStr.toUpperCase().includes('DOMIANE')) {
+        isDomainHeader = true
+      }
+    }
+
     const rowHeight = row.height || 18
     const cells: string[] = []
+
+    // Si c'est un titre de DOMAINE, rendre une seule cellule pleine largeur
+    if (isDomainHeader) {
+      // Trouver la fusion pour cette ligne (A:V)
+      const merge = mergeMap.get(`${r}:1`)
+      const colspan = merge?.colspan || ws.columnCount
+      const aVal = aCell.value
+      let displayText = ''
+      if (aVal) {
+        if (typeof aVal === 'object' && 'result' in aVal) {
+          displayText = String((aVal as { result?: unknown }).result ?? '')
+        } else if (typeof aVal === 'string') {
+          displayText = aVal
+        } else {
+          displayText = String(aVal)
+        }
+      }
+      cells.push(
+        `<td colspan="${colspan}" style="text-align: left; font-weight: bold; background-color: #f0f4f8; padding: 4px 8px; border: 1px solid #cbd5e1; font-size: 11px; color: #1e3a5f; white-space: nowrap; overflow: visible;">${displayText}</td>`
+      )
+      rows.push(
+        `<tr style="height: ${rowHeight}px; page-break-inside: avoid;">${cells.join('')}</tr>`
+      )
+      continue // Passer à la ligne suivante (le sous-titre s'affichera en-dessous)
+    }
 
     for (let c = 1; c <= ws.columnCount; c++) {
       if (coveredCells.has(`${r}:${c}`)) continue
