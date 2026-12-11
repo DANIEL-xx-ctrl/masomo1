@@ -104,12 +104,9 @@ export async function renderExcelToHtml(
 
   // ---- Construire le HTML du tableau ----
   const rows: string[] = []
-  // Lignes à supprimer de la visualisation HTML
-  // - DOMAINE... : titres de domaine (s'affichaient mal)
-  // - Sous-titres tout en majuscules sans valeur numérique en col B
-  //   (LANGUES CONGOLAISES, FRANCAIS, MATHEMATIQUES, etc.)
-  const skipRows = new Set<number>()
 
+  // Identifier les lignes DOMAINE pour forcer l'alignement à gauche
+  const domainRows = new Set<number>()
   for (let r = 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r)
     if (!row) continue
@@ -118,28 +115,14 @@ export async function renderExcelToHtml(
     let aStr = ''
     if (typeof aVal === 'object' && 'result' in aVal) aStr = String((aVal as { result?: unknown }).result ?? '')
     else if (typeof aVal === 'string') aStr = aVal
-    if (!aStr) continue
-    const upper = aStr.toUpperCase().trim()
-
-    // Supprimer les titres DOMAINE
-    if (upper.includes('DOMAINE') || upper.includes('DOMIANE')) {
-      skipRows.add(r)
-      continue
-    }
-
-    // Supprimer seulement LANGUES CONGOLAISES (s'affiche mal)
-    if (upper === 'LANGUES CONGOLAISES') {
-      skipRows.add(r)
+    if (aStr.toUpperCase().includes('DOMAINE') || aStr.toUpperCase().includes('DOMIANE')) {
+      domainRows.add(r)
     }
   }
 
   for (let r = 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r)
     if (!row) continue
-
-    // ⚠ Supprimer les titres DOMAINE et sous-titres de la visualisation HTML.
-    // L'export Excel les conserve (buffer xlsx non modifié).
-    if (skipRows.has(r)) continue
 
     const rowHeight = row.height || 18
     const cells: string[] = []
@@ -198,6 +181,16 @@ export async function renderExcelToHtml(
         if (align.horizontal) styleParts.push(`text-align: ${align.horizontal}`)
         if (align.vertical) styleParts.push(`vertical-align: ${align.vertical}`)
         if (align.wrapText) styleParts.push('white-space: normal')
+      }
+
+      // ⚠ Pour les lignes DOMAINE: forcer alignement à gauche + fond gris
+      // pour un affichage propre comme les autres titres
+      if (domainRows.has(r) && c === 1) {
+        // Remplacer 'center' par 'left' dans les styles
+        const leftIdx = styleParts.findIndex(s => s.startsWith('text-align:'))
+        if (leftIdx >= 0) styleParts[leftIdx] = 'text-align: left'
+        else styleParts.push('text-align: left')
+        styleParts.push('font-weight: bold', 'background-color: #f0f4f8', 'color: #1e3a5f')
       }
 
       // Padding par défaut
