@@ -104,15 +104,16 @@ export async function renderExcelToHtml(
 
   // ---- Construire le HTML du tableau ----
   const rows: string[] = []
+  let pendingDomainTitle: string | null = null
 
   for (let r = 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r)
     if (!row) continue
 
-    // ⚠ Détecter les titres de DOMAINE et les rendre comme en-têtes de section
-    // au-dessus de leur sous-titre (ex: DOMAINE DES LANGUES au-dessus de
-    // LANGUES CONGOLAISES). Évite le débordement du texte centré.
-    let isDomainHeader = false
+    // ⚠ Détecter les titres de DOMAINE et les fusionner avec la ligne suivante
+    // (le sous-titre). Au lieu d'afficher DOMAINE DES LANGUES sur une ligne
+    // séparée qui déborde, on le prépend au sous-titre de la ligne suivante
+    // pour qu'ils soient sur la MÊME LIGNE.
     const aCell = row.getCell(1)
     if (aCell && aCell.value) {
       let aStr = ''
@@ -122,37 +123,13 @@ export async function renderExcelToHtml(
         aStr = aCell.value
       }
       if (aStr.toUpperCase().includes('DOMAINE') || aStr.toUpperCase().includes('DOMIANE')) {
-        isDomainHeader = true
+        pendingDomainTitle = aStr.trim()
+        continue // Skip cette ligne — le titre sera fusionné avec la suivante
       }
     }
 
     const rowHeight = row.height || 18
     const cells: string[] = []
-
-    // Si c'est un titre de DOMAINE, rendre une seule cellule pleine largeur
-    if (isDomainHeader) {
-      // Trouver la fusion pour cette ligne (A:V)
-      const merge = mergeMap.get(`${r}:1`)
-      const colspan = merge?.colspan || ws.columnCount
-      const aVal = aCell.value
-      let displayText = ''
-      if (aVal) {
-        if (typeof aVal === 'object' && 'result' in aVal) {
-          displayText = String((aVal as { result?: unknown }).result ?? '')
-        } else if (typeof aVal === 'string') {
-          displayText = aVal
-        } else {
-          displayText = String(aVal)
-        }
-      }
-      cells.push(
-        `<td colspan="${colspan}" style="text-align: left; font-weight: bold; background-color: #f0f4f8; padding: 4px 8px; border: 1px solid #cbd5e1; font-size: 11px; color: #1e3a5f; white-space: nowrap; overflow: visible;">${displayText}</td>`
-      )
-      rows.push(
-        `<tr style="height: ${rowHeight}px; page-break-inside: avoid;">${cells.join('')}</tr>`
-      )
-      continue // Passer à la ligne suivante (le sous-titre s'affichera en-dessous)
-    }
 
     for (let c = 1; c <= ws.columnCount; c++) {
       if (coveredCells.has(`${r}:${c}`)) continue
@@ -236,6 +213,14 @@ export async function renderExcelToHtml(
         } else {
           content = escapeHtml(String(v))
         }
+      }
+
+      // ⚠ Si on a un titre de DOMAINE en attente et qu'on est sur la col A (c===1),
+      // on prépend le titre du domaine au contenu de cette cellule.
+      // Ex: "DOMAINE DES LANGUES" + "LANGUES CONGOLAISES" → "DOMAINE DES LANGUES — LANGUES CONGOLAISES"
+      if (pendingDomainTitle && c === 1) {
+        content = escapeHtml(pendingDomainTitle) + ' — ' + content
+        pendingDomainTitle = null // Consommé
       }
 
       const styleAttr = styleParts.length > 0 ? ` style="${styleParts.join('; ')}"` : ''
