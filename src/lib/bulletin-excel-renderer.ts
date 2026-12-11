@@ -104,20 +104,32 @@ export async function renderExcelToHtml(
 
   // ---- Construire le HTML du tableau ----
   const rows: string[] = []
-  // Lignes de DOMAINE à supprimer de la visualisation HTML
-  const domainRows = new Set<number>()
+  // Lignes à supprimer de la visualisation HTML
+  // - DOMAINE... : titres de domaine (s'affichaient mal)
+  // - Sous-titres tout en majuscules sans valeur numérique en col B
+  //   (LANGUES CONGOLAISES, FRANCAIS, MATHEMATIQUES, etc.)
+  const skipRows = new Set<number>()
 
   for (let r = 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r)
     if (!row) continue
     const aVal = row.getCell(1).value
-    if (aVal) {
-      let aStr = ''
-      if (typeof aVal === 'object' && 'result' in aVal) aStr = String((aVal as { result?: unknown }).result ?? '')
-      else if (typeof aVal === 'string') aStr = aVal
-      if (aStr.toUpperCase().includes('DOMAINE') || aStr.toUpperCase().includes('DOMIANE')) {
-        domainRows.add(r)
-      }
+    if (!aVal) continue
+    let aStr = ''
+    if (typeof aVal === 'object' && 'result' in aVal) aStr = String((aVal as { result?: unknown }).result ?? '')
+    else if (typeof aVal === 'string') aStr = aVal
+    if (!aStr) continue
+    const upper = aStr.toUpperCase().trim()
+
+    // Supprimer les titres DOMAINE
+    if (upper.includes('DOMAINE') || upper.includes('DOMIANE')) {
+      skipRows.add(r)
+      continue
+    }
+
+    // Supprimer seulement LANGUES CONGOLAISES (s'affiche mal)
+    if (upper === 'LANGUES CONGOLAISES') {
+      skipRows.add(r)
     }
   }
 
@@ -125,10 +137,9 @@ export async function renderExcelToHtml(
     const row = ws.getRow(r)
     if (!row) continue
 
-    // ⚠ Supprimer les titres DOMAINE de la visualisation HTML.
-    // Ils s'affichaient mal (débordement, fusion, alignement).
+    // ⚠ Supprimer les titres DOMAINE et sous-titres de la visualisation HTML.
     // L'export Excel les conserve (buffer xlsx non modifié).
-    if (domainRows.has(r)) continue
+    if (skipRows.has(r)) continue
 
     const rowHeight = row.height || 18
     const cells: string[] = []
