@@ -104,10 +104,9 @@ export async function renderExcelToHtml(
 
   // ---- Construire le HTML du tableau ----
   const rows: string[] = []
-  // Lignes de DOMAINE à ignorer (leur contenu sera rendu manuellement)
+  // Lignes de DOMAINE à supprimer de la visualisation HTML
   const domainRows = new Set<number>()
 
-  // Premier passage: identifier les lignes DOMAINE
   for (let r = 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r)
     if (!row) continue
@@ -126,30 +125,10 @@ export async function renderExcelToHtml(
     const row = ws.getRow(r)
     if (!row) continue
 
-    // ⚠ Pour les lignes DOMAINE: rendre le texte en col A seul, aligné à gauche,
-    // SANS colspan (pas de fusion). Les autres colonnes sont vides.
-    // Le titre s'affiche sur sa propre ligne, au début à gauche, en-dessous
-    // de BRANCHES et au-dessus du sous-titre (ex: LANGUES CONGOLAISES).
-    if (domainRows.has(r)) {
-      const aVal = row.getCell(1).value
-      let displayText = ''
-      if (aVal) {
-        if (typeof aVal === 'object' && 'result' in aVal) displayText = String((aVal as { result?: unknown }).result ?? '')
-        else if (typeof aVal === 'string') displayText = aVal
-        else displayText = String(aVal)
-      }
-      // Construire une ligne avec col A = titre, cols B-V = vides
-      const rowHeight = row.height || 18
-      const cells: string[] = []
-      // Col A: titre aligné à gauche, gras, sans débordement
-      cells.push(`<td style="text-align: left; font-weight: bold; font-size: 10px; color: #1e3a5f; padding: 2px 4px; border: 1px solid #cbd5e1; white-space: nowrap; overflow: hidden;">${escapeHtml(displayText)}</td>`)
-      // Cols B-V: cellules vides avec bordures
-      for (let c = 2; c <= ws.columnCount; c++) {
-        cells.push(`<td style="border: 1px solid #cbd5e1; padding: 2px 4px;"></td>`)
-      }
-      rows.push(`<tr style="height: ${rowHeight}px; page-break-inside: avoid;">${cells.join('')}</tr>`)
-      continue
-    }
+    // ⚠ Supprimer les titres DOMAINE de la visualisation HTML.
+    // Ils s'affichaient mal (débordement, fusion, alignement).
+    // L'export Excel les conserve (buffer xlsx non modifié).
+    if (domainRows.has(r)) continue
 
     const rowHeight = row.height || 18
     const cells: string[] = []
