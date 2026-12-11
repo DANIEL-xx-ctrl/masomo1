@@ -104,28 +104,51 @@ export async function renderExcelToHtml(
 
   // ---- Construire le HTML du tableau ----
   const rows: string[] = []
-  let pendingDomainTitle: string | null = null
+  // Lignes de DOMAINE à ignorer (leur contenu sera rendu manuellement)
+  const domainRows = new Set<number>()
+
+  // Premier passage: identifier les lignes DOMAINE
+  for (let r = 1; r <= ws.rowCount; r++) {
+    const row = ws.getRow(r)
+    if (!row) continue
+    const aVal = row.getCell(1).value
+    if (aVal) {
+      let aStr = ''
+      if (typeof aVal === 'object' && 'result' in aVal) aStr = String((aVal as { result?: unknown }).result ?? '')
+      else if (typeof aVal === 'string') aStr = aVal
+      if (aStr.toUpperCase().includes('DOMAINE') || aStr.toUpperCase().includes('DOMIANE')) {
+        domainRows.add(r)
+      }
+    }
+  }
 
   for (let r = 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r)
     if (!row) continue
 
-    // ⚠ Détecter les titres de DOMAINE et les fusionner avec la ligne suivante
-    // (le sous-titre). Au lieu d'afficher DOMAINE DES LANGUES sur une ligne
-    // séparée qui déborde, on le prépend au sous-titre de la ligne suivante
-    // pour qu'ils soient sur la MÊME LIGNE.
-    const aCell = row.getCell(1)
-    if (aCell && aCell.value) {
-      let aStr = ''
-      if (typeof aCell.value === 'object' && 'result' in aCell.value) {
-        aStr = String((aCell.value as { result?: unknown }).result ?? '')
-      } else if (typeof aCell.value === 'string') {
-        aStr = aCell.value
+    // ⚠ Pour les lignes DOMAINE: rendre le texte en col A seul, aligné à gauche,
+    // SANS colspan (pas de fusion). Les autres colonnes sont vides.
+    // Le titre s'affiche sur sa propre ligne, au début à gauche, en-dessous
+    // de BRANCHES et au-dessus du sous-titre (ex: LANGUES CONGOLAISES).
+    if (domainRows.has(r)) {
+      const aVal = row.getCell(1).value
+      let displayText = ''
+      if (aVal) {
+        if (typeof aVal === 'object' && 'result' in aVal) displayText = String((aVal as { result?: unknown }).result ?? '')
+        else if (typeof aVal === 'string') displayText = aVal
+        else displayText = String(aVal)
       }
-      if (aStr.toUpperCase().includes('DOMAINE') || aStr.toUpperCase().includes('DOMIANE')) {
-        pendingDomainTitle = aStr.trim()
-        continue // Skip cette ligne — le titre sera fusionné avec la suivante
+      // Construire une ligne avec col A = titre, cols B-V = vides
+      const rowHeight = row.height || 18
+      const cells: string[] = []
+      // Col A: titre aligné à gauche, gras, sans débordement
+      cells.push(`<td style="text-align: left; font-weight: bold; font-size: 10px; color: #1e3a5f; padding: 2px 4px; border: 1px solid #cbd5e1; white-space: nowrap; overflow: hidden;">${escapeHtml(displayText)}</td>`)
+      // Cols B-V: cellules vides avec bordures
+      for (let c = 2; c <= ws.columnCount; c++) {
+        cells.push(`<td style="border: 1px solid #cbd5e1; padding: 2px 4px;"></td>`)
       }
+      rows.push(`<tr style="height: ${rowHeight}px; page-break-inside: avoid;">${cells.join('')}</tr>`)
+      continue
     }
 
     const rowHeight = row.height || 18
@@ -213,14 +236,6 @@ export async function renderExcelToHtml(
         } else {
           content = escapeHtml(String(v))
         }
-      }
-
-      // ⚠ Si on a un titre de DOMAINE en attente et qu'on est sur la col A (c===1),
-      // on prépend le titre du domaine au contenu de cette cellule.
-      // Ex: "DOMAINE DES LANGUES" + "LANGUES CONGOLAISES" → "DOMAINE DES LANGUES — LANGUES CONGOLAISES"
-      if (pendingDomainTitle && c === 1) {
-        content = escapeHtml(pendingDomainTitle) + ' — ' + content
-        pendingDomainTitle = null // Consommé
       }
 
       const styleAttr = styleParts.length > 0 ? ` style="${styleParts.join('; ')}"` : ''
