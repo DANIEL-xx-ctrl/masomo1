@@ -190,7 +190,7 @@ export async function renderExcelToHtml(
         const leftIdx = styleParts.findIndex(s => s.startsWith('text-align:'))
         if (leftIdx >= 0) styleParts[leftIdx] = 'text-align: left'
         else styleParts.push('text-align: left')
-        styleParts.push('font-weight: bold', 'background-color: #f0f4f8', 'color: #1e3a5f')
+        styleParts.push('font-weight: bold', 'background-color: #f0f4f8', 'color: #000000')
       }
 
       // Padding par défaut

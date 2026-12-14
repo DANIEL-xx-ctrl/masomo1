@@ -1516,7 +1516,7 @@ async function fillBulletinSheetDirectly(
       //   3ème/4ème : maxTJ=300, maxEX=600, maxTRIM=1200, maxAnnuel=3600
       //   5ème      : maxTJ=310, maxEX=620, maxTRIM=1240, maxAnnuel=3720
       //   6ème      : maxTJ=calculé, etc.
-      if ((level === 3 || level === 4 || level === 5 || level === 6) && maximaRowNum > 0) {
+      if ((level === 1 || level === 2 || level === 3 || level === 4 || level === 5 || level === 6) && maximaRowNum > 0) {
         // Map : chaque MAX col → sa valeur calculée
         const fixedMaxByCol: { [col: number]: number } = {
           2: totalMaxTJ,          // B = MAX per
