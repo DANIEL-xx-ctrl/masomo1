@@ -105,8 +105,11 @@ export async function renderExcelToHtml(
   // ---- Construire le HTML du tableau ----
   const rows: string[] = []
 
-  // Identifier les lignes DOMAINE pour forcer l'alignement à gauche
+  // Identifier les lignes DOMAINE:
+  // - domainRows: toutes les lignes DOMAINE (pour alignement à gauche)
+  // - firstDomainLanguesRow: seulement le PREMIER "DOMAINE DES LANGUES" (à rendre invisible)
   const domainRows = new Set<number>()
+  let firstDomainLanguesRow = -1
   for (let r = 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r)
     if (!row) continue
@@ -115,8 +118,13 @@ export async function renderExcelToHtml(
     let aStr = ''
     if (typeof aVal === 'object' && 'result' in aVal) aStr = String((aVal as { result?: unknown }).result ?? '')
     else if (typeof aVal === 'string') aStr = aVal
-    if (aStr.toUpperCase().includes('DOMAINE') || aStr.toUpperCase().includes('DOMIANE')) {
+    const upper = aStr.toUpperCase().trim()
+    if (upper.includes('DOMAINE') || upper.includes('DOMIANE')) {
       domainRows.add(r)
+      // Détecter le PREMIER "DOMAINE DES LANGUES" seulement
+      if (firstDomainLanguesRow === -1 && upper.includes('LANGUES')) {
+        firstDomainLanguesRow = r
+      }
     }
   }
 
@@ -221,8 +229,9 @@ export async function renderExcelToHtml(
         }
       }
 
-      // ⚠ Pour les lignes DOMAINE: ajouter la classe domain-title pour la couleur
-      const classAttr = (domainRows.has(r) && c === 1) ? ' class="domain-title"' : ''
+      // ⚠ Pour le PREMIER DOMAINE DES LANGUES: classe domain-title (invisible)
+      // Pour les autres DOMAINE: pas de classe (affichage normal)
+      const classAttr = (r === firstDomainLanguesRow && c === 1) ? ' class="domain-title"' : ''
       const styleAttr = styleParts.length > 0 ? ` style="${styleParts.join('; ')}"` : ''
       cells.push(`<td${classAttr}${mergeAttrs}${styleAttr}>${content}</td>`)
     }
