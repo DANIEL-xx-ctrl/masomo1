@@ -1757,6 +1757,75 @@ async function fillBulletinSheetDirectly(
     colsToClear.add(22)
   }
 
+  // ⚠ Remplir le petit tableau "RESULTAT FINAL" en dessous de SIGNATURE.
+  // Ce tableau contient:
+  //   - Moyenne École (sur 50) = pourcentage annuel × 50 / 100
+  //   - Moyenne TENAFEP (sur 50) = 0 (pas de données TENAFEP)
+  //   - Total (sur 100) = Moyenne École + Moyenne TENAFEP
+  // Le tableau se trouve dans les lignes après SIGNATURE (rows 66-69 selon le template).
+  let resultFinalRow = -1
+  let moyEcoleRow = -1
+  let moyTenafepRow = -1
+  let totalRow = -1
+  for (let r = bulletinWs.rowCount; r >= 11; r--) {
+    const aVal = bulletinWs.getRow(r).getCell(1).value
+    let aStr = ''
+    if (aVal) {
+      if (typeof aVal === 'object' && 'result' in aVal) aStr = String((aVal as { result?: unknown }).result ?? '')
+      else aStr = String(aVal)
+    }
+    const upper = aStr.toUpperCase().trim()
+    if (upper.includes('RESULTAT FINAL') || upper.includes('RESULTAT')) resultFinalRow = r
+    if (upper.includes('MOYENNE') && upper.includes('ECOLE')) moyEcoleRow = r
+    if (upper.includes('MOYENNE') && (upper.includes('TENAFEP') || upper.includes('EXAMEN'))) moyTenafepRow = r
+    if (upper === 'TOTAL' && moyEcoleRow > 0) totalRow = r
+  }
+  if (moyEcoleRow > 0) {
+    // Calculer la moyenne école = (total obtenu / max total) × 50
+    let moyEcole = 0
+    if (totauxRowNum > 0) {
+      const vVal = bulletinWs.getRow(totauxRowNum).getCell(22).value
+      let totalObtenu = 0
+      if (typeof vVal === 'number') totalObtenu = vVal
+      else if (vVal && typeof vVal === 'object' && 'result' in vVal) totalObtenu = Number((vVal as { result?: unknown }).result) || 0
+      // maxTotal from MAXIMA row col U
+      let maxTotal = 0
+      if (maximaRowNum > 0) {
+        const uVal = bulletinWs.getRow(maximaRowNum).getCell(21).value
+        if (typeof uVal === 'number') maxTotal = uVal
+        else if (uVal && typeof uVal === 'object' && 'result' in uVal) maxTotal = Number((uVal as { result?: unknown }).result) || 0
+      }
+      if (maxTotal > 0) moyEcole = Math.round((totalObtenu / maxTotal) * 50 * 100) / 100
+    }
+    // Moyenne École (col B-D merged) = moyEcole
+    const moyCell = bulletinWs.getRow(moyEcoleRow).getCell(2)
+    moyCell.value = moyEcole
+    moyCell.font = { size: 9, bold: true }
+    moyCell.alignment = { horizontal: 'center', vertical: 'middle' }
+    console.log(`[BULLETIN_FILL] Petit tableau: Moyenne École = ${moyEcole}/50 (row ${moyEcoleRow})`)
+  }
+  if (moyTenafepRow > 0) {
+    // Moyenne TENAFEP = 0 (pas de données TENAFEP pour l'instant)
+    const tenCell = bulletinWs.getRow(moyTenafepRow).getCell(2)
+    tenCell.value = 0
+    tenCell.font = { size: 9, bold: true }
+    tenCell.alignment = { horizontal: 'center', vertical: 'middle' }
+    console.log(`[BULLETIN_FILL] Petit tableau: Moyenne TENAFEP = 0/50 (row ${moyTenafepRow})`)
+  }
+  if (totalRow > 0 && moyEcoleRow > 0) {
+    // Total = Moyenne École + Moyenne TENAFEP
+    const moyEcoleCell = bulletinWs.getRow(moyEcoleRow).getCell(2)
+    let moyEcoleVal = 0
+    if (typeof moyEcoleCell.value === 'number') moyEcoleVal = moyEcoleCell.value
+    const moyTenafepVal = moyTenafepRow > 0 ? 0 : 0
+    const total = Math.round((moyEcoleVal + moyTenafepVal) * 100) / 100
+    const totCell = bulletinWs.getRow(totalRow).getCell(2)
+    totCell.value = total
+    totCell.font = { size: 9, bold: true }
+    totCell.alignment = { horizontal: 'center', vertical: 'middle' }
+    console.log(`[BULLETIN_FILL] Petit tableau: Total = ${total}/100 (row ${totalRow})`)
+  }
+
   // Track les cellules déjà définies par cellOverrides (ne pas les vider)
   const overrideKeys = new Set(cellOverrides.map(o => `${o.rowNum}_${o.col}`))
 
