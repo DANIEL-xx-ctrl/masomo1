@@ -190,7 +190,7 @@ export async function renderExcelToHtml(
         const leftIdx = styleParts.findIndex(s => s.startsWith('text-align:'))
         if (leftIdx >= 0) styleParts[leftIdx] = 'text-align: left'
         else styleParts.push('text-align: left')
-        styleParts.push('font-weight: bold', 'background-color: #f0f4f8', 'color: #000000')
+        styleParts.push('font-weight: bold', 'background-color: #f0f4f8')
       }
 
       // Padding par défaut
@@ -221,8 +221,10 @@ export async function renderExcelToHtml(
         }
       }
 
+      // ⚠ Pour les lignes DOMAINE: ajouter la classe domain-title pour la couleur
+      const classAttr = (domainRows.has(r) && c === 1) ? ' class="domain-title"' : ''
       const styleAttr = styleParts.length > 0 ? ` style="${styleParts.join('; ')}"` : ''
-      cells.push(`<td${mergeAttrs}${styleAttr}>${content}</td>`)
+      cells.push(`<td${classAttr}${mergeAttrs}${styleAttr}>${content}</td>`)
     }
 
     if (cells.length > 0) {
@@ -268,6 +270,13 @@ export async function renderExcelToHtml(
       @media print {
         body { padding: 0; }
         table.bulletin { box-shadow: none; }
+      }
+      /* DOMAINE titles: même couleur que l'arrière-plan en mode clair,
+         noir en mode sombre */
+      .domain-title { color: #ffffff; }
+      .dark .domain-title { color: #000000; }
+      @media (prefers-color-scheme: dark) {
+        .domain-title { color: #000000; }
       }
     </style>
   `
