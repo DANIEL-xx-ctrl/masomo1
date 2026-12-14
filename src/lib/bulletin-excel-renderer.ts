@@ -190,7 +190,7 @@ export async function renderExcelToHtml(
         const leftIdx = styleParts.findIndex(s => s.startsWith('text-align:'))
         if (leftIdx >= 0) styleParts[leftIdx] = 'text-align: left'
         else styleParts.push('text-align: left')
-        styleParts.push('font-weight: bold', 'background-color: #f0f4f8')
+        styleParts.push('font-weight: bold', 'background-color: #e5e7eb')
       }
 
       // Padding par défaut
@@ -271,12 +271,22 @@ export async function renderExcelToHtml(
         body { padding: 0; }
         table.bulletin { box-shadow: none; }
       }
-      /* DOMAINE titles: même couleur que l'arrière-plan en mode clair,
-         noir en mode sombre */
-      .domain-title { color: #ffffff; }
-      .dark .domain-title { color: #000000; }
+      /* DOMAINE titles pour tous les bulletins primaire:
+         - Mode clair: texte gris + fond gris (#e5e7eb) — discret mais visible
+         - Mode sombre: texte noir + fond noir (#000000) — invisible */
+      .domain-title {
+        color: #9ca3af;
+        background-color: #e5e7eb;
+      }
+      .dark .domain-title {
+        color: #000000;
+        background-color: #000000;
+      }
       @media (prefers-color-scheme: dark) {
-        .domain-title { color: #000000; }
+        .domain-title {
+          color: #000000;
+          background-color: #000000;
+        }
       }
     </style>
   `
