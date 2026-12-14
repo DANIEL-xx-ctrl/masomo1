@@ -105,11 +105,8 @@ export async function renderExcelToHtml(
   // ---- Construire le HTML du tableau ----
   const rows: string[] = []
 
-  // Identifier les lignes DOMAINE:
-  // - domainRows: toutes les lignes DOMAINE (pour alignement à gauche)
-  // - firstDomainLanguesRow: seulement le PREMIER "DOMAINE DES LANGUES" (à rendre invisible)
+  // Identifier les lignes DOMAINE pour forcer l'alignement à gauche
   const domainRows = new Set<number>()
-  let firstDomainLanguesRow = -1
   for (let r = 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r)
     if (!row) continue
@@ -118,13 +115,8 @@ export async function renderExcelToHtml(
     let aStr = ''
     if (typeof aVal === 'object' && 'result' in aVal) aStr = String((aVal as { result?: unknown }).result ?? '')
     else if (typeof aVal === 'string') aStr = aVal
-    const upper = aStr.toUpperCase().trim()
-    if (upper.includes('DOMAINE') || upper.includes('DOMIANE')) {
+    if (aStr.toUpperCase().includes('DOMAINE') || aStr.toUpperCase().includes('DOMIANE')) {
       domainRows.add(r)
-      // Détecter le PREMIER "DOMAINE DES LANGUES" seulement
-      if (firstDomainLanguesRow === -1 && upper.includes('LANGUES')) {
-        firstDomainLanguesRow = r
-      }
     }
   }
 
@@ -198,7 +190,7 @@ export async function renderExcelToHtml(
         const leftIdx = styleParts.findIndex(s => s.startsWith('text-align:'))
         if (leftIdx >= 0) styleParts[leftIdx] = 'text-align: left'
         else styleParts.push('text-align: left')
-        styleParts.push('font-weight: bold', 'background-color: #e5e7eb')
+        styleParts.push('font-weight: bold', 'background-color: #f0f4f8', 'color: #1e3a5f')
       }
 
       // Padding par défaut
@@ -229,11 +221,8 @@ export async function renderExcelToHtml(
         }
       }
 
-      // ⚠ Pour le PREMIER DOMAINE DES LANGUES: classe domain-title (invisible)
-      // Pour les autres DOMAINE: pas de classe (affichage normal)
-      const classAttr = (r === firstDomainLanguesRow && c === 1) ? ' class="domain-title"' : ''
       const styleAttr = styleParts.length > 0 ? ` style="${styleParts.join('; ')}"` : ''
-      cells.push(`<td${classAttr}${mergeAttrs}${styleAttr}>${content}</td>`)
+      cells.push(`<td${mergeAttrs}${styleAttr}>${content}</td>`)
     }
 
     if (cells.length > 0) {
@@ -279,22 +268,6 @@ export async function renderExcelToHtml(
       @media print {
         body { padding: 0; }
         table.bulletin { box-shadow: none; }
-      }
-      /* DOMAINE titles: INVISIBLES dans les deux modes
-         (texte = même couleur que le fond) */
-      .domain-title {
-        color: #e5e7eb;
-        background-color: #e5e7eb;
-      }
-      .dark .domain-title {
-        color: #000000;
-        background-color: #000000;
-      }
-      @media (prefers-color-scheme: dark) {
-        .domain-title {
-          color: #000000;
-          background-color: #000000;
-        }
       }
     </style>
   `
