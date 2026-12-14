@@ -1049,9 +1049,12 @@ async function fillBulletinSheetDirectly(
 
     // C'est une ligne de matière (course row)
     const normColA = normalize(colAStr)
-    // ⚠ Skip si le nom de matière a déjà été traité (doublon — Row 21 peut
-    // avoir le même nom que Row 20 à cause d'une formule VLOOKUP cachée)
-    if (seenCourseNames.has(normColA)) {
+    // ⚠ Skip si le nom de matière + subtitle a déjà été traité (doublon).
+    // On utilise normColA + currentSubtitle comme clé pour permettre
+    // "Exp. Orale et Vocab." sous LANGUES CONGOLAISES ET sous FRANCAIS
+    // (ces deux cours ont le même nom mais sont des matières différentes).
+    const dedupKey = normColA + '|' + (currentDomain || '')
+    if (seenCourseNames.has(dedupKey)) {
       // ⚠ VIDER les colonnes B-V de cette ligne en doublon
       for (let c = 2; c <= 22; c++) {
         row.getCell(c).value = null
@@ -1059,7 +1062,7 @@ async function fillBulletinSheetDirectly(
       row.commit()
       continue
     }
-    seenCourseNames.add(normColA)
+    seenCourseNames.add(dedupKey)
     // Essayer de matcher avec une matière DB
     // ⚠ IMPORTANT : L'ordre des fallbacks est crucial pour éviter qu'une matière
     // non-matchée (ex: "Ed. phys. & sportive") vole la place d'une autre (ex: "Religion").
