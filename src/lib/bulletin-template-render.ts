@@ -2723,7 +2723,22 @@ export async function renderBulletinFromTemplate(params: {
       }
 
       // Vider toute ligne résiduelle située APRÈS le pied de page (ex: row 60)
+      // ⚠ SAUF le petit tableau RESULTAT FINAL (MOYENNE ECOLE, TENAFEP, TOTAL)
+      // qui se trouve après le pied de page et ne doit pas être effacé.
       for (let r = actualFooterRow + 1; r <= bulletinWsExceljs.rowCount; r++) {
+        // Vérifier si cette ligne fait partie du petit tableau
+        const aVal = bulletinWsExceljs.getRow(r).getCell(1).value
+        let aStr = ''
+        if (aVal) {
+          if (typeof aVal === 'object' && 'result' in aVal) aStr = String((aVal as { result?: unknown }).result ?? '')
+          else aStr = String(aVal)
+        }
+        const upper = aStr.toUpperCase().trim()
+        const isPetitTableau = upper.includes('RESULTAT') || upper.includes('MOYENNE') || upper === 'TOTAL' || upper.includes('POINT OBT')
+        if (isPetitTableau) {
+          console.log(`[BULLETIN_RENDER] Préservé petit tableau row ${r}: ${aStr.substring(0, 30)}`)
+          continue // Ne pas effacer cette ligne
+        }
         for (let c = 1; c <= 22; c++) {
           const cell = bulletinWsExceljs.getRow(r).getCell(c)
           if (cell.value !== null && cell.value !== undefined) cell.value = null
@@ -2731,7 +2746,30 @@ export async function renderBulletinFromTemplate(params: {
         bulletinWsExceljs.getRow(r).height = 16
       }
 
-      bulletinWsExceljs.pageSetup.printArea = `A1:V${actualFooterRow}`
+      // ⚠ Étendre la zone d'impression pour inclure le petit tableau s'il existe
+      let lastPrintRow = actualFooterRow
+      for (let r = actualFooterRow + 1; r <= bulletinWsExceljs.rowCount; r++) {
+        const aVal = bulletinWsExceljs.getRow(r).getCell(1).value
+        if (aVal) {
+          let aStr = ''
+          if (typeof aVal === 'object' && 'result' in aVal) aStr = String((aVal as { result?: unknown }).result ?? '')
+          else aStr = String(aVal)
+          if (aStr.trim()) { lastPrintRow = r; break }
+        }
+      }
+      // Chercher plus loin (le petit tableau peut avoir des lignes vides entre le footer et le tableau)
+      for (let r = actualFooterRow + 1; r <= Math.min(actualFooterRow + 10, bulletinWsExceljs.rowCount); r++) {
+        for (let c = 1; c <= 8; c++) {
+          const v = bulletinWsExceljs.getRow(r).getCell(c).value
+          if (v !== null && v !== undefined) {
+            let s = ''
+            if (typeof v === 'object' && 'result' in v) s = String((v as { result?: unknown }).result ?? '')
+            else s = String(v)
+            if (s.trim()) { lastPrintRow = r; break }
+          }
+        }
+      }
+      bulletinWsExceljs.pageSetup.printArea = `A1:V${lastPrintRow}`
 
       console.log(`[BULLETIN_RENDER] Pied de page et bordures appliqués à row ${actualFooterRow} (plage A${actualFooterRow}:V${actualFooterRow})`)
     }
