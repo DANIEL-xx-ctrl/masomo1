@@ -271,11 +271,10 @@ export async function renderExcelToHtml(
         body { padding: 0; }
         table.bulletin { box-shadow: none; }
       }
-      /* DOMAINE titles pour tous les bulletins primaire:
-         - Mode clair: texte gris + fond gris (#e5e7eb) — discret mais visible
-         - Mode sombre: texte noir + fond noir (#000000) — invisible */
+      /* DOMAINE titles: INVISIBLES dans les deux modes
+         (texte = même couleur que le fond) */
       .domain-title {
-        color: #9ca3af;
+        color: #e5e7eb;
         background-color: #e5e7eb;
       }
       .dark .domain-title {
