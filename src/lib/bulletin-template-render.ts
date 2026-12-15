@@ -2961,11 +2961,10 @@ export async function renderBulletinFromTemplate(params: {
     })
   }
 
-  // ⚠ Fusionner G-V du petit tableau (RESULTAT FINAL) JUSTE AVANT d'écrire le buffer.
-  // On fait ça ici (et non dans fillBulletinSheetDirectly) car c'est la dernière
-  // opération — aucun autre code ne peut défaire la fusion.
+  // ⚠ Style du petit tableau (RESULTAT FINAL) JUSTE AVANT d'écrire le buffer.
+  // - G{resultRow}:V{totalRow}: AUCUNE bordure (cellules vides sans cadre)
+  // - E{resultRow}:E{totalRow}: TOUTES les bordures (thin, noir)
   if (bulletinWsExceljs) {
-    // Trouver les lignes du petit tableau
     let ptResultRow = -1, ptTotalRow = -1
     for (let r = bulletinWsExceljs.rowCount; r >= 11; r--) {
       const aVal = bulletinWsExceljs.getRow(r).getCell(1).value
@@ -2979,22 +2978,23 @@ export async function renderBulletinFromTemplate(params: {
       if (upper.includes('RESULTAT') || upper.includes('POINT OBT')) ptResultRow = r
     }
     if (ptResultRow > 0 && ptTotalRow > 0 && ptResultRow <= ptTotalRow) {
-      // 1. VIDER toutes les cellules G-V dans la plage (nécessaire avant merge)
+      const noBorder = { style: 'none' as const }
+      const thinBorder = { style: 'thin' as const, color: { argb: 'FF000000' } }
+
+      // G-V: AUCUNE bordure + vider les valeurs
       for (let r = ptResultRow; r <= ptTotalRow; r++) {
-        for (let c = 7; c <= 22; c++) { // G=7, V=22
+        for (let c = 7; c <= 22; c++) { // G=7 à V=22
           const cell = bulletinWsExceljs.getRow(r).getCell(c)
           cell.value = null
+          cell.border = {} // Pas de bordure
         }
       }
-      // 2. Unmerge toute fusion existante dans la plage
-      try { bulletinWsExceljs.unMergeCells(ptResultRow, 7, ptTotalRow, 22) } catch {}
-      // 3. Fusionner G{ptResultRow}:V{ptTotalRow}
-      try {
-        bulletinWsExceljs.mergeCells(ptResultRow, 7, ptTotalRow, 22)
-        console.log(`[BULLETIN_RENDER] Fusionné G${ptResultRow}:V${ptTotalRow} (petit tableau, final)`)
-      } catch (e) {
-        console.log(`[BULLETIN_RENDER] Merge G${ptResultRow}:V${ptTotalRow} échoué:`, e instanceof Error ? e.message : e)
+      // E: TOUTES les bordures (thin, noir)
+      for (let r = ptResultRow; r <= ptTotalRow; r++) {
+        const cell = bulletinWsExceljs.getRow(r).getCell(5) // E=5
+        cell.border = { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder }
       }
+      console.log(`[BULLETIN_RENDER] Petit tableau: G${ptResultRow}:V${ptTotalRow} sans bordures, E${ptResultRow}:E${ptTotalRow} avec bordures`)
     }
   }
 
