@@ -2981,31 +2981,30 @@ export async function renderBulletinFromTemplate(params: {
       const noBorder = { style: 'none' as const }
       const thinBorder = { style: 'thin' as const, color: { argb: 'FF000000' } }
 
-      // G-V: bordure EXTÉRIEURE seulement (pas de bordures intérieures)
-      // Le rectangle G{ptResultRow}:V{ptTotalRow} a un cadre extérieur mais
-      // aucune bordure entre les cellules à l'intérieur.
+      // G-V: AUCUNE bordure (completely empty, no borders at all)
       for (let r = ptResultRow; r <= ptTotalRow; r++) {
         for (let c = 7; c <= 22; c++) { // G=7 à V=22
           const cell = bulletinWsExceljs.getRow(r).getCell(c)
           cell.value = null
-          const isTop = r === ptResultRow
-          const isBottom = r === ptTotalRow
-          const isLeft = c === 7
-          const isRight = c === 22
-          cell.border = {
-            top: isTop ? thinBorder : undefined,
-            bottom: isBottom ? thinBorder : undefined,
-            left: isLeft ? thinBorder : undefined,
-            right: isRight ? thinBorder : undefined,
-          }
+          cell.border = {} // Aucune bordure
         }
       }
-      // E: TOUTES les bordures (thin, noir)
+      // E: bordure EXTÉRIEURE seulement (rectangle E{resultRow}:E{totalRow})
+      // - E{resultRow}: top + left + right
+      // - E{resultRow+1} à E{totalRow-1}: left + right seulement
+      // - E{totalRow}: bottom + left + right
       for (let r = ptResultRow; r <= ptTotalRow; r++) {
         const cell = bulletinWsExceljs.getRow(r).getCell(5) // E=5
-        cell.border = { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder }
+        const isTop = r === ptResultRow
+        const isBottom = r === ptTotalRow
+        cell.border = {
+          top: isTop ? thinBorder : undefined,
+          bottom: isBottom ? thinBorder : undefined,
+          left: thinBorder,  // toujours (bordure gauche du rectangle)
+          right: thinBorder, // toujours (bordure droite du rectangle)
+        }
       }
-      console.log(`[BULLETIN_RENDER] Petit tableau: G${ptResultRow}:V${ptTotalRow} sans bordures, E${ptResultRow}:E${ptTotalRow} avec bordures`)
+      console.log(`[BULLETIN_RENDER] Petit tableau: G${ptResultRow}:V${ptTotalRow} aucune bordure, E${ptResultRow}:E${ptTotalRow} bordure extérieure`)
     }
   }
 
