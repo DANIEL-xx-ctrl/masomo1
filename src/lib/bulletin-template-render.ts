@@ -2615,7 +2615,32 @@ export async function renderBulletinFromTemplate(params: {
       }
     }
 
-    let actualFooterRow = signatureRow > 0 ? signatureRow + 1 : footerRow
+    // ⚠ Détecter la ligne du pied de page (footer).
+    // On cherche d'abord une ligne avec du texte long ("L'élève", "passe", etc.)
+    // APRÈS SIGNATURE. Si on la trouve, on l'utilise comme actualFooterRow.
+    // Sinon, fallback sur signatureRow + 1.
+    let actualFooterRow = -1
+    if (signatureRow > 0) {
+      // Chercher la ligne du footer (texte long contenant "élève", "passe", "classe")
+      for (let r = signatureRow + 1; r <= Math.min(signatureRow + 10, bulletinWsExceljs.rowCount); r++) {
+        const val = bulletinWsExceljs.getRow(r).getCell(1).value
+        if (val) {
+          let s = ''
+          if (typeof val === 'object' && 'result' in val) s = String((val as { result?: unknown }).result ?? '')
+          else s = String(val)
+          if (s.length > 20 && (s.toLowerCase().includes('élève') || s.toLowerCase().includes('eleve') ||
+              s.toLowerCase().includes('passe') || s.toLowerCase().includes('classe') ||
+              s.toLowerCase().includes('bulletin'))) {
+            actualFooterRow = r
+            break
+          }
+        }
+      }
+    }
+    // Fallback: si pas trouvé, utiliser signatureRow + 1
+    if (actualFooterRow < 0) {
+      actualFooterRow = signatureRow > 0 ? signatureRow + 1 : footerRow
+    }
     if (actualFooterRow < 0) {
       if (conduiteRow > 0) {
         actualFooterRow = conduiteRow + 1
