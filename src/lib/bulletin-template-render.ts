@@ -2453,22 +2453,27 @@ export async function renderBulletinFromTemplate(params: {
       }
     }
     
-    // 3. Configurer la mise en page — fitToHeight=1 pour ajuster exactement
+    // 3. Configurer la mise en page — A4 portrait, marges nulles, fit-to-page en backup.
+    // Les largeurs/hauteurs sont calculées pour fit naturellement à 100% sur A4.
+    // fitToPage=true en backup au cas où le contenu déborde légèrement.
     bulletinWsExceljs.pageSetup = {
       paperSize: 9,        // A4
       orientation: 'portrait',
       fitToPage: true,
-      fitToWidth: 1,       // Toutes les colonnes sur 1 page de large
-      fitToHeight: 1,      // Toutes les lignes sur 1 page de haut (auto-scale)
-      scale: 100,
+      fitToWidth: 1,
+      fitToHeight: 1,
       horizontalDpi: 300,
       verticalDpi: 300,
-    }
+      horizontalCentered: false,
+      verticalCentered: false,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any
+    // ⚠ Marges nulles pour que l'impression couvre TOUTE la page A4 portrait.
     bulletinWsExceljs.pageMargins = {
-      top: 0.15,
-      bottom: 0.15,
-      left: 0.15,
-      right: 0.15,
+      top: 0,
+      bottom: 0,
+      left: 0,
+      right: 0,
       header: 0,
       footer: 0,
     }
@@ -2547,17 +2552,64 @@ export async function renderBulletinFromTemplate(params: {
   //       On ne depend plus des VLOOKUP — on remplit chaque ligne du BULLETIN
   //       ligne par ligne, en respectant la sélection (trimestre/période).
   if (bulletinWsExceljs) {
-    // ⚠ Réduire la largeur des colonnes PTS OBT (H, N, T, V) qui sont trop larges
-    // par défaut dans le template. On les met à la même largeur que les autres
-    // colonnes de notes (C, D, F, etc.)
-    const narrowWidth = 5.5  // largeur réduite pour les colonnes PTS OBT
-    for (const col of [8, 14, 20, 22]) {  // H, N, T, V
-      bulletinWsExceljs.getColumn(col).width = narrowWidth
+    // ⚠ Ajuster largeurs ET hauteurs pour couvrir TOUTE la page A4 portrait.
+    // Stratégie: dimensions naturelles LÉGÈREMENT supérieures à A4, pour que fit-to-page
+    // scale DOWN à ~90% (scale down marche mieux que scale up dans LibreOffice/Excel).
+    //
+    // A4 portrait = 8.27 x 11.69 in. Marges 0.
+    // Largeurs cibles: ~9.07 in naturel → scale 90% = 8.16 in (99% A4 width)
+    // Hauteurs cibles: ~12.15 in naturel → scale 90% = 10.94 in (94% A4 height)
+    //
+    // Largeurs (somme = 124.8 units ≈ 9.07 in):
+    //   A (branches)           : 22.0
+    //   B-G (1er trim, 6 cols) : 4.8 chacun (28.8)
+    //   H (PTS OBT 1er trim)   : 5.3
+    //   I-M (2eme trim, 5 cols): 4.8 chacun (24)
+    //   N (PTS OBT 2eme trim)  : 5.3
+    //   O-S (3eme trim, 5 cols): 4.8 chacun (24)
+    //   T (PTS OBT 3eme trim)  : 5.3
+    //   U (MAX annuel)         : 4.8
+    //   V (PTS OBT annuel)     : 5.3
+    //
+    // Hauteurs (somme = ~875 pts ≈ 12.15 in):
+    //   Row 1 (en-tête RDC)    : 30 pts
+    //   Rows 2-7 (infos école) : 10 pts chacun (60)
+    //   Rows 8-54 (branches)   : 11 pts chacun (517)
+    //   Rows 55-64 (totaux)    : 12 pts chacun (120)
+    //   Row 65 (footer text)   : 50 pts
+    //   Rows 66-69 (petit tab) : 12 pts chacun (48)
+    //   Row 70 (signature)     : 50 pts
+    const colWidths: Record<number, number> = {
+      1: 22.0,   // A (branches)
+      2: 4.8, 3: 4.8, 4: 4.8, 5: 4.8, 6: 4.8, 7: 4.8,
+      8: 5.3,    // H (PTS OBT)
+      9: 4.8, 10: 4.8, 11: 4.8, 12: 4.8, 13: 4.8,
+      14: 5.3,   // N
+      15: 4.8, 16: 4.8, 17: 4.8, 18: 4.8, 19: 4.8,
+      20: 5.3,   // T
+      21: 4.8,   // U
+      22: 5.3,   // V
     }
-    // ⚠ Définir la largeur des colonnes W(23), X(24), Y(25) pour l'image Code/PERM
+    for (let c = 1; c <= 22; c++) {
+      bulletinWsExceljs.getColumn(c).width = colWidths[c] || 4.8
+    }
     for (const col of [23, 24, 25]) {
-      bulletinWsExceljs.getColumn(col).width = 4.7
+      bulletinWsExceljs.getColumn(col).width = 4.8
     }
+
+    // ⚠ Définir les hauteurs de lignes pour fit sur 1 page A4 après scaling ~90%
+    // Total cible: ~960 pts pour remplir ~99% de A4 height après scaling
+    const rowHeights: Record<number, number> = { 1: 35 }
+    for (let r = 2; r <= 7; r++) rowHeights[r] = 12
+    for (let r = 8; r <= 54; r++) rowHeights[r] = 12
+    for (let r = 55; r <= 64; r++) rowHeights[r] = 13
+    rowHeights[65] = 60
+    for (let r = 66; r <= 69; r++) rowHeights[r] = 14
+    rowHeights[70] = 60
+    for (let r = 1; r <= 70; r++) {
+      if (rowHeights[r]) bulletinWsExceljs.getRow(r).height = rowHeights[r]
+    }
+    console.log('[BULLETIN_RENDER] Largeurs (124.8 units ≈ 9.07 in) + hauteurs (~960 pts ≈ 13.3 in) → scale ~90% pour couvrir A4')
 
     await fillBulletinSheetDirectly(
       bulletinWsExceljs,
@@ -2731,7 +2783,9 @@ export async function renderBulletinFromTemplate(params: {
         wrapText: true,
       }
       const origHeight = targetRow.height
-      targetRow.height = origHeight && origHeight >= 140 ? origHeight : 150
+      // ⚠ Réduire la hauteur du footer pour aider à tenir sur une seule page.
+      // Avant : 150 pts minimum. Maintenant : 90 pts (suffit pour 3 lignes wrappées).
+      targetRow.height = origHeight && origHeight >= 80 ? Math.min(origHeight, 110) : 90
 
       // Appliquer le quadrillage complet (haut, bas, gauche, droite) sur la zone du bas
       // (de APPLICATION/CONDUITE/SIGNATURE jusqu'à actualFooterRow, colonnes A à V)
@@ -3002,30 +3056,80 @@ export async function renderBulletinFromTemplate(params: {
     if (ptResultRow > 0 && ptTotalRow > 0 && ptResultRow <= ptTotalRow) {
       const thinBorder = { style: 'thin' as const, color: { argb: 'FF000000' } }
 
-      // G-V: AUCUNE bordure (completely empty, no borders at all)
-      for (let r = ptResultRow; r <= ptTotalRow; r++) {
-        for (let c = 7; c <= 22; c++) { // G=7 à V=22
-          const cell = bulletinWsExceljs.getRow(r).getCell(c)
-          cell.value = null
-          cell.border = {} // Aucune bordure
+      // ⚠ ExcelJS bug workaround: les cellules adjacentes (ex: U et V) peuvent
+      // partager le même objet style. Modifier cell.border d'une cellule modifie
+      // aussi l'autre. Solution: cloner le style avant de set la border.
+      // cell.style = { ...cell.style } crée une copie superficielle qui casse le sharing.
+      const cloneStyle = (cell: ExcelJS.Cell) => {
+        if (cell.style) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          cell.style = { ...cell.style } as any
         }
       }
-      // E: bordure EXTÉRIEURE seulement (rectangle E{resultRow}:E{totalRow})
-      // - E{resultRow}: top + left + right
-      // - E{resultRow+1} à E{totalRow-1}: left + right seulement
-      // - E{totalRow}: bottom + left + right
+
+      // ⚠ Dé-fusionner E-F pour chaque ligne du petit tableau (le template a E:F mergé)
       for (let r = ptResultRow; r <= ptTotalRow; r++) {
-        const cell = bulletinWsExceljs.getRow(r).getCell(5) // E=5
+        try { bulletinWsExceljs.unMergeCells(`E${r}:F${r}`) } catch { /* pas mergé */ }
+      }
+
+      // Étape 1: Cloner le style de chaque cellule qu'on va modifier (E, F, G-U, V)
+      for (let r = ptResultRow; r <= ptTotalRow; r++) {
+        cloneStyle(bulletinWsExceljs.getRow(r).getCell(5))   // E
+        cloneStyle(bulletinWsExceljs.getRow(r).getCell(6))   // F
+        for (let c = 7; c <= 21; c++) {                       // G-U
+          cloneStyle(bulletinWsExceljs.getRow(r).getCell(c))
+        }
+        cloneStyle(bulletinWsExceljs.getRow(r).getCell(22))  // V
+      }
+
+      // Étape 2: G-U (cols 7-21): AUCUNE bordure
+      for (let r = ptResultRow; r <= ptTotalRow; r++) {
+        for (let c = 7; c <= 21; c++) {
+          const cell = bulletinWsExceljs.getRow(r).getCell(c)
+          cell.value = null
+          cell.border = {
+            top: undefined,
+            bottom: undefined,
+            left: undefined,
+            right: undefined,
+          }
+        }
+      }
+      // Étape 3: V (col 22): seulement la bordure droite (thin)
+      for (let r = ptResultRow; r <= ptTotalRow; r++) {
+        const vCell = bulletinWsExceljs.getRow(r).getCell(22)
+        vCell.value = null
+        vCell.border = {
+          top: undefined,
+          bottom: undefined,
+          left: undefined,
+          right: thinBorder,
+        }
+      }
+      // Étape 4: E (col 5): bordure EXTÉRIEURE (top pour row 1, bottom pour derniere, left pour toutes)
+      // Pas de bordure droite sur E (l'utilisateur veut seulement E, pas F)
+      for (let r = ptResultRow; r <= ptTotalRow; r++) {
+        const cell = bulletinWsExceljs.getRow(r).getCell(5)
         const isTop = r === ptResultRow
         const isBottom = r === ptTotalRow
         cell.border = {
           top: isTop ? thinBorder : undefined,
           bottom: isBottom ? thinBorder : undefined,
-          left: thinBorder,  // toujours (bordure gauche du rectangle)
-          right: thinBorder, // toujours (bordure droite du rectangle)
+          left: thinBorder,
+          right: undefined,
         }
       }
-      console.log(`[BULLETIN_RENDER] Petit tableau: G${ptResultRow}:V${ptTotalRow} aucune bordure, E${ptResultRow}:E${ptTotalRow} bordure extérieure`)
+      // Étape 5: F (col 6): aucune bordure (au cas où)
+      for (let r = ptResultRow; r <= ptTotalRow; r++) {
+        const cell = bulletinWsExceljs.getRow(r).getCell(6)
+        cell.border = {
+          top: undefined,
+          bottom: undefined,
+          left: undefined,
+          right: undefined,
+        }
+      }
+      console.log(`[BULLETIN_RENDER] Petit tableau: G${ptResultRow}:U${ptTotalRow} aucune bordure, V${ptResultRow}:V${ptTotalRow} bordure droite seulement, E${ptResultRow}:E${ptTotalRow} bordure extérieure`)
     } else {
       console.log(`[BULLETIN_RENDER] Petit tableau NON détecté (RESULTAT=${ptResultRow}, TOTAL=${ptTotalRow}) — bordures non appliquées`)
     }
@@ -3035,7 +3139,67 @@ export async function renderBulletinFromTemplate(params: {
   const exceljsBuffer = await exceljsWb.xlsx.writeBuffer({
     filename: 'bulletin.xlsx',
   })
-  const outBuffer = await addFullCalcOnLoad(Buffer.from(exceljsBuffer as ArrayBuffer))
+
+  // ⚠ Post-traitement du buffer xlsx pour ajouter <pageMargins> et printArea
+  // car ExcelJS ne les écrit pas correctement dans le XML (bug connu).
+  // On utilise JSZip (déjà dependency d'ExcelJS) pour modifier le XML directement.
+  let postProcessedBuffer = Buffer.from(exceljsBuffer as ArrayBuffer)
+  try {
+    const JSZip = (await import('jszip')).default
+    const zip = await JSZip.loadAsync(postProcessedBuffer)
+    // Trouver la feuille BULLETIN (généralement sheet1.xml)
+    let bulletinSheetPath = 'xl/worksheets/sheet1.xml'
+    // Vérifier si sheet1.xml existe, sinon chercher le bon
+    const sheetFiles = Object.keys(zip.files).filter(p => p.match(/^xl\/worksheets\/sheet\d+\.xml$/))
+    if (sheetFiles.length > 0) {
+      // Chercher la feuille qui contient "BULLETIN" ou prendre la première
+      for (const sf of sheetFiles) {
+        const sfFile = zip.file(sf)
+        if (!sfFile) continue
+        const content = await sfFile.async('string')
+        if (content.includes('BULLETIN') || content.length > 10000) {
+          bulletinSheetPath = sf
+          break
+        }
+      }
+    }
+    // 1. Ajouter <pageMargins> avant <pageSetup> dans le XML de la feuille
+    const sheetFileObj = zip.file(bulletinSheetPath)
+    if (!sheetFileObj) throw new Error(`Feuille ${bulletinSheetPath} introuvable dans le xlsx`)
+    const sheetXml = await sheetFileObj.async('string')
+    if (!sheetXml.includes('<pageMargins')) {
+      // Insert <pageMargins> just before <pageSetup>
+      const pageMarginsXml = '<pageMargins left="0" right="0" top="0" bottom="0" header="0" footer="0"/>'
+      const newSheetXml = sheetXml.replace(/<pageSetup/, pageMarginsXml + '<pageSetup')
+      if (newSheetXml !== sheetXml) {
+        zip.file(bulletinSheetPath, newSheetXml)
+        console.log(`[BULLETIN_RENDER] Post-traitement: <pageMargins> ajouté à ${bulletinSheetPath}`)
+      }
+    }
+    // 2. Ajouter printArea comme definedName dans workbook.xml
+    const wbFileObj = zip.file('xl/workbook.xml')
+    if (!wbFileObj) throw new Error('xl/workbook.xml introuvable dans le xlsx')
+    const wbXml = await wbFileObj.async('string')
+    if (!wbXml.includes('_xlnm.Print_Area')) {
+      const lastPrintRowForArea = bulletinWsExceljs ? bulletinWsExceljs.rowCount : 70
+      // ⚠ Utiliser $A$1 (littéral) — ne pas utiliser $1 qui est le groupe capturé par regex
+      const printAreaValue = `'BULLETIN'!$A$1:$V$${lastPrintRowForArea}`
+      const definedNamesXml = `<definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">${printAreaValue}</definedName></definedNames>`
+      // ⚠ Utiliser une fonction de remplacement au lieu d'une string pour éviter
+      // que $1 dans printAreaValue soit interprété comme le groupe capturé.
+      const newWbXml = wbXml.replace(/(<\/sheets>)/, (match) => match + definedNamesXml)
+      if (newWbXml !== wbXml) {
+        zip.file('xl/workbook.xml', newWbXml)
+        console.log(`[BULLETIN_RENDER] Post-traitement: printArea '${printAreaValue}' ajouté à workbook.xml`)
+      }
+    }
+    postProcessedBuffer = Buffer.from(await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }))
+    console.log('[BULLETIN_RENDER] Post-traitement XML terminé (pageMargins + printArea)')
+  } catch (e) {
+    console.log('[BULLETIN_RENDER] Post-traitement XML échoué:', e instanceof Error ? e.message : e)
+  }
+
+  const outBuffer = await addFullCalcOnLoad(postProcessedBuffer)
   console.log('[BULLETIN_RENDER] addFullCalcOnLoad appliqué au buffer de sortie')
   console.log('[BULLETIN_RENDER] Taille du buffer final:', outBuffer.length, 'octets (template original:', xlsxBuffer.length, 'octets)')
 
