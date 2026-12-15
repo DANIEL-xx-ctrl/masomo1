@@ -1767,7 +1767,10 @@ async function fillBulletinSheetDirectly(
   let moyEcoleRow = -1
   let moyTenafepRow = -1
   let totalRow = -1
-  for (let r = bulletinWs.rowCount; r >= 11; r--) {
+  // ⚠ Boucle top-down pour trouver RESULTAT en premier, puis les lignes suivantes.
+  // La boucle bottom-up précédente échouait car TOTAL (ligne 69) était rencontré
+  // avant RESULTAT (ligne 66), et la condition `moyEcoleRow > 0` était fausse.
+  for (let r = 11; r <= bulletinWs.rowCount; r++) {
     const aVal = bulletinWs.getRow(r).getCell(1).value
     let aStr = ''
     if (aVal) {
@@ -1775,11 +1778,18 @@ async function fillBulletinSheetDirectly(
       else aStr = String(aVal)
     }
     const upper = aStr.toUpperCase().trim()
-    if (upper.includes('RESULTAT FINAL') || upper.includes('RESULTAT')) resultFinalRow = r
-    if (upper.includes('MOYENNE') && upper.includes('ECOLE')) moyEcoleRow = r
-    if (upper.includes('MOYENNE') && (upper.includes('TENAFEP') || upper.includes('EXAMEN'))) moyTenafepRow = r
-    if (upper === 'TOTAL' && moyEcoleRow > 0) totalRow = r
+    if (upper.includes('RESULTAT FINAL') || upper.includes('RESULTAT')) {
+      if (resultFinalRow < 0) resultFinalRow = r
+    }
+    // Une fois qu'on a trouvé RESULTAT, on cherche les lignes du petit tableau
+    // qui se trouvent EN DESSOUS (MOYENNE ECOLE, MOYENNE TENAFEP, TOTAL).
+    if (resultFinalRow > 0 && r > resultFinalRow) {
+      if (upper.includes('MOYENNE') && upper.includes('ECOLE') && moyEcoleRow < 0) moyEcoleRow = r
+      if (upper.includes('MOYENNE') && (upper.includes('TENAFEP') || upper.includes('EXAMEN')) && moyTenafepRow < 0) moyTenafepRow = r
+      if (upper === 'TOTAL' && totalRow < 0) totalRow = r
+    }
   }
+  console.log(`[BULLETIN_FILL] Petit tableau: RESULTAT=${resultFinalRow}, MOY_ECOLE=${moyEcoleRow}, MOY_TENAFEP=${moyTenafepRow}, TOTAL=${totalRow}`)
   if (moyEcoleRow > 0) {
     // Calculer la moyenne école = (total obtenu / max total) × 50
     let moyEcole = 0
@@ -1826,16 +1836,19 @@ async function fillBulletinSheetDirectly(
     console.log(`[BULLETIN_FILL] Petit tableau: Total = ${total}/100 (row ${totalRow})`)
   }
 
-  // ⚠ Fusionner G{resultFinalRow}:V{totalRow} si le petit tableau existe.
-  // Le petit tableau utilise seulement les colonnes A-F, les colonnes G-V
-  // doivent être fusionnées en une seule cellule vide.
+  // ⚠ NE PAS fusionner G{resultFinalRow}:V{totalRow}.
+  // L'utilisateur veut que G-V reste comme cellules séparées avec AUCUNE bordure,
+  // pas une cellule fusionnée. Le code de bordures dans renderBulletinFromTemplate
+  // appliquera cell.border = {} sur chaque cellule G-V individuellement.
   if (resultFinalRow > 0 && totalRow > 0 && resultFinalRow <= totalRow) {
-    try {
-      bulletinWs.mergeCells(`G${resultFinalRow}:V${totalRow}`)
-      console.log(`[BULLETIN_FILL] Fusionné G${resultFinalRow}:V${totalRow} (petit tableau)`)
-    } catch (e) {
-      console.log(`[BULLETIN_FILL] Merge G${resultFinalRow}:V${totalRow} failed:`, e instanceof Error ? e.message : e)
+    // Vider les valeurs des cellules G-V du petit tableau (mais ne pas fusionner)
+    for (let r = resultFinalRow; r <= totalRow; r++) {
+      for (let c = 7; c <= 22; c++) { // G=7 à V=22
+        const cell = bulletinWs.getRow(r).getCell(c)
+        if (cell.value !== null && cell.value !== undefined) cell.value = null
+      }
     }
+    console.log(`[BULLETIN_FILL] Vidé G${resultFinalRow}:V${totalRow} (sans fusion, bordures gérées plus tard)`)
   }
 
   // Track les cellules déjà définies par cellOverrides (ne pas les vider)
@@ -2963,10 +2976,13 @@ export async function renderBulletinFromTemplate(params: {
 
   // ⚠ Style du petit tableau (RESULTAT FINAL) JUSTE AVANT d'écrire le buffer.
   // - G{resultRow}:V{totalRow}: AUCUNE bordure (cellules vides sans cadre)
-  // - E{resultRow}:E{totalRow}: TOUTES les bordures (thin, noir)
+  // - E{resultRow}:E{totalRow}: BORDURE EXTÉRIEURE (rectangle thin, noir)
+  // ⚠ La détection utilise une boucle TOP-DOWN pour trouver RESULTAT en premier,
+  // puis TOTAL en dessous. La boucle bottom-up précédente échouait car TOTAL
+  // (ligne 69) était rencontré avant RESULTAT (ligne 66).
   if (bulletinWsExceljs) {
     let ptResultRow = -1, ptTotalRow = -1
-    for (let r = bulletinWsExceljs.rowCount; r >= 11; r--) {
+    for (let r = 11; r <= bulletinWsExceljs.rowCount; r++) {
       const aVal = bulletinWsExceljs.getRow(r).getCell(1).value
       let aStr = ''
       if (aVal) {
@@ -2974,11 +2990,16 @@ export async function renderBulletinFromTemplate(params: {
         else aStr = String(aVal)
       }
       const upper = aStr.toUpperCase().trim()
-      if (upper === 'TOTAL' && ptResultRow > 0) ptTotalRow = r
-      if (upper.includes('RESULTAT') || upper.includes('POINT OBT')) ptResultRow = r
+      if ((upper.includes('RESULTAT') || upper.includes('POINT OBT')) && ptResultRow < 0) {
+        ptResultRow = r
+      }
+      // Une fois RESULTAT trouvé, chercher TOTAL EN DESSOUS
+      if (ptResultRow > 0 && r > ptResultRow && upper === 'TOTAL' && ptTotalRow < 0) {
+        ptTotalRow = r
+      }
     }
+    console.log(`[BULLETIN_RENDER] Détection petit tableau: RESULTAT=${ptResultRow}, TOTAL=${ptTotalRow}`)
     if (ptResultRow > 0 && ptTotalRow > 0 && ptResultRow <= ptTotalRow) {
-      const noBorder = { style: 'none' as const }
       const thinBorder = { style: 'thin' as const, color: { argb: 'FF000000' } }
 
       // G-V: AUCUNE bordure (completely empty, no borders at all)
@@ -3005,6 +3026,8 @@ export async function renderBulletinFromTemplate(params: {
         }
       }
       console.log(`[BULLETIN_RENDER] Petit tableau: G${ptResultRow}:V${ptTotalRow} aucune bordure, E${ptResultRow}:E${ptTotalRow} bordure extérieure`)
+    } else {
+      console.log(`[BULLETIN_RENDER] Petit tableau NON détecté (RESULTAT=${ptResultRow}, TOTAL=${ptTotalRow}) — bordures non appliquées`)
     }
   }
 
