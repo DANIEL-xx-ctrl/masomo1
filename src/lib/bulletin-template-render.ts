@@ -2981,12 +2981,23 @@ export async function renderBulletinFromTemplate(params: {
       const noBorder = { style: 'none' as const }
       const thinBorder = { style: 'thin' as const, color: { argb: 'FF000000' } }
 
-      // G-V: AUCUNE bordure + vider les valeurs
+      // G-V: bordure EXTÉRIEURE seulement (pas de bordures intérieures)
+      // Le rectangle G{ptResultRow}:V{ptTotalRow} a un cadre extérieur mais
+      // aucune bordure entre les cellules à l'intérieur.
       for (let r = ptResultRow; r <= ptTotalRow; r++) {
         for (let c = 7; c <= 22; c++) { // G=7 à V=22
           const cell = bulletinWsExceljs.getRow(r).getCell(c)
           cell.value = null
-          cell.border = {} // Pas de bordure
+          const isTop = r === ptResultRow
+          const isBottom = r === ptTotalRow
+          const isLeft = c === 7
+          const isRight = c === 22
+          cell.border = {
+            top: isTop ? thinBorder : undefined,
+            bottom: isBottom ? thinBorder : undefined,
+            left: isLeft ? thinBorder : undefined,
+            right: isRight ? thinBorder : undefined,
+          }
         }
       }
       // E: TOUTES les bordures (thin, noir)
