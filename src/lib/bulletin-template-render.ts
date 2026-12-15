@@ -1826,6 +1826,18 @@ async function fillBulletinSheetDirectly(
     console.log(`[BULLETIN_FILL] Petit tableau: Total = ${total}/100 (row ${totalRow})`)
   }
 
+  // ⚠ Fusionner G{resultFinalRow}:V{totalRow} si le petit tableau existe.
+  // Le petit tableau utilise seulement les colonnes A-F, les colonnes G-V
+  // doivent être fusionnées en une seule cellule vide.
+  if (resultFinalRow > 0 && totalRow > 0 && resultFinalRow <= totalRow) {
+    try {
+      bulletinWs.mergeCells(`G${resultFinalRow}:V${totalRow}`)
+      console.log(`[BULLETIN_FILL] Fusionné G${resultFinalRow}:V${totalRow} (petit tableau)`)
+    } catch (e) {
+      console.log(`[BULLETIN_FILL] Merge G${resultFinalRow}:V${totalRow} failed:`, e instanceof Error ? e.message : e)
+    }
+  }
+
   // Track les cellules déjà définies par cellOverrides (ne pas les vider)
   const overrideKeys = new Set(cellOverrides.map(o => `${o.rowNum}_${o.col}`))
 
