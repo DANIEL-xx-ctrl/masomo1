@@ -2961,6 +2961,43 @@ export async function renderBulletinFromTemplate(params: {
     })
   }
 
+  // ⚠ Fusionner G-V du petit tableau (RESULTAT FINAL) JUSTE AVANT d'écrire le buffer.
+  // On fait ça ici (et non dans fillBulletinSheetDirectly) car c'est la dernière
+  // opération — aucun autre code ne peut défaire la fusion.
+  if (bulletinWsExceljs) {
+    // Trouver les lignes du petit tableau
+    let ptResultRow = -1, ptTotalRow = -1
+    for (let r = bulletinWsExceljs.rowCount; r >= 11; r--) {
+      const aVal = bulletinWsExceljs.getRow(r).getCell(1).value
+      let aStr = ''
+      if (aVal) {
+        if (typeof aVal === 'object' && 'result' in aVal) aStr = String((aVal as { result?: unknown }).result ?? '')
+        else aStr = String(aVal)
+      }
+      const upper = aStr.toUpperCase().trim()
+      if (upper === 'TOTAL' && ptResultRow > 0) ptTotalRow = r
+      if (upper.includes('RESULTAT') || upper.includes('POINT OBT')) ptResultRow = r
+    }
+    if (ptResultRow > 0 && ptTotalRow > 0 && ptResultRow <= ptTotalRow) {
+      // 1. VIDER toutes les cellules G-V dans la plage (nécessaire avant merge)
+      for (let r = ptResultRow; r <= ptTotalRow; r++) {
+        for (let c = 7; c <= 22; c++) { // G=7, V=22
+          const cell = bulletinWsExceljs.getRow(r).getCell(c)
+          cell.value = null
+        }
+      }
+      // 2. Unmerge toute fusion existante dans la plage
+      try { bulletinWsExceljs.unMergeCells(ptResultRow, 7, ptTotalRow, 22) } catch {}
+      // 3. Fusionner G{ptResultRow}:V{ptTotalRow}
+      try {
+        bulletinWsExceljs.mergeCells(ptResultRow, 7, ptTotalRow, 22)
+        console.log(`[BULLETIN_RENDER] Fusionné G${ptResultRow}:V${ptTotalRow} (petit tableau, final)`)
+      } catch (e) {
+        console.log(`[BULLETIN_RENDER] Merge G${ptResultRow}:V${ptTotalRow} échoué:`, e instanceof Error ? e.message : e)
+      }
+    }
+  }
+
   console.log('[BULLETIN_RENDER] Writing modified workbook with ExcelJS (preserves styles)...')
   const exceljsBuffer = await exceljsWb.xlsx.writeBuffer({
     filename: 'bulletin.xlsx',
