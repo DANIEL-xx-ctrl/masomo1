@@ -2534,13 +2534,13 @@ export async function renderBulletinFromTemplate(params: {
   //       On ne depend plus des VLOOKUP — on remplit chaque ligne du BULLETIN
   //       ligne par ligne, en respectant la sélection (trimestre/période).
   if (bulletinWsExceljs) {
-    // ⚠ Adapter les largeurs colonnes pour que l'impression REMPLISSE toute la page A4 portrait.
+    // ⚠ Adapter les largeurs colonnes pour que l'impression REMPLISSE toute la page A4 portrait
+    // SANS déborder sur une 2ème page.
     // Le template a des largeurs totalisant ~141.68 units (10.33 in). On augmente la colonne A
-    // (branches) de 15 units → total ~156.68 units (11.40 in). Avec marges nulles et fitToPage,
-    // le bulletin remplit 99.9% de la largeur A4.
+    // (branches) de 10 units → total ~151.68 units (11.04 in).
     const currentColA = bulletinWsExceljs.getColumn(1).width || 32.71
-    bulletinWsExceljs.getColumn(1).width = currentColA + 15.0
-    console.log(`[BULLETIN_RENDER] Colonne A élargie: ${currentColA} → ${currentColA + 15.0} (pour remplir largeur A4)`)
+    bulletinWsExceljs.getColumn(1).width = currentColA + 10.0
+    console.log(`[BULLETIN_RENDER] Colonne A élargie: ${currentColA} → ${currentColA + 10.0} (pour remplir largeur A4)`)
 
     // ⚠ Fixer la hauteur de la ligne 65 (vide entre SIGNATURE et RESULTAT FINAL).
     // Dans le template, row 65 a height=5.25 (trop petit). On la met à 15.95 (même que row 64).
@@ -2548,12 +2548,11 @@ export async function renderBulletinFromTemplate(params: {
     bulletinWsExceljs.getRow(65).height = row64Height
     console.log(`[BULLETIN_RENDER] Row 65 height fixée à ${row64Height} (même que row 64)`)
 
-    // ⚠ Augmenter la hauteur du footer (row 70) pour remplir la hauteur A4.
-    // Le template a row 70 = 90 pts. On ajoute 50 pts → 140 pts.
-    // Avec fitToPage, le bulletin remplit 99.7% de la hauteur A4.
+    // ⚠ Augmenter légèrement la hauteur du footer (row 70) pour remplir la hauteur A4.
+    // On ajoute seulement 20 pts (pas 50) pour éviter de déborder sur une 2ème page.
     const currentFooterHeight = bulletinWsExceljs.getRow(70).height || 90
-    bulletinWsExceljs.getRow(70).height = currentFooterHeight + 50
-    console.log(`[BULLETIN_RENDER] Row 70 (footer) height: ${currentFooterHeight} → ${currentFooterHeight + 50} (pour remplir hauteur A4)`)
+    bulletinWsExceljs.getRow(70).height = currentFooterHeight + 20
+    console.log(`[BULLETIN_RENDER] Row 70 (footer) height: ${currentFooterHeight} → ${currentFooterHeight + 20} (pour remplir hauteur A4 sans déborder)`)
 
     await fillBulletinSheetDirectly(
       bulletinWsExceljs,
@@ -3132,14 +3131,22 @@ export async function renderBulletinFromTemplate(params: {
     } else {
       console.log(`[BULLETIN_RENDER] Post-traitement: <pageMargins> déjà présent dans ${bulletinSheetPath} — préservé`)
     }
-    // 1b. ⚠ Retirer l'attribut scale du <pageSetup> et mettre marges nulles pour que fitToPage
-    // auto-scale et REMPLISSE toute la page A4.
-    // Le template a scale=69 et marges (left=0.34, top=0.33) qui limitent le remplissage.
-    // En retirant scale et en mettant marges=0, LibreOffice/Excel utilise fitToPage=true
-    // avec fitToWidth=1, fitToHeight=1 pour auto-scaler et remplir toute la page.
+    // 1b. ⚠ Mettre marges nulles ET un scale explicite de 65% pour garantir que tout
+    // tienne sur UNE SEULE page A4 portrait dans tous les viewers (Excel, LibreOffice, Vercel).
+    // Le template a scale=69 et marges (left=0.34, top=0.33). On remplace par:
+    //   - marges nulles (pour remplir toute la page)
+    //   - scale=65 (safety margin pour éviter de déborder sur une 2ème page)
+    // fitToPage=true reste activé, mais le scale=65 garantit le résultat même si
+    // le viewer n'applique pas correctement fitToPage.
     const sheetXml2 = await zip.file(bulletinSheetPath)?.async('string')
     if (!sheetXml2) throw new Error(`Feuille ${bulletinSheetPath} introuvable pour post-traitement scale/margins`)
-    let newSheetXml2 = sheetXml2.replace(/ scale="\d+"/, '')
+    let newSheetXml2 = sheetXml2
+    // Remplacer la valeur de scale par 65 (ou ajouter scale=65 si absent)
+    if (/scale="\d+"/.test(newSheetXml2)) {
+      newSheetXml2 = newSheetXml2.replace(/scale="\d+"/, 'scale="65"')
+    } else {
+      newSheetXml2 = newSheetXml2.replace(/<pageSetup/, '<pageSetup scale="65"')
+    }
     // Remplacer <pageMargins> par marges nulles (pour remplir toute la page)
     newSheetXml2 = newSheetXml2.replace(
       /<pageMargins[^/]*\/>/,
@@ -3147,7 +3154,7 @@ export async function renderBulletinFromTemplate(params: {
     )
     if (newSheetXml2 !== sheetXml2) {
       zip.file(bulletinSheetPath, newSheetXml2)
-      console.log(`[BULLETIN_RENDER] Post-traitement: scale retiré + marges nulles (fitToPage auto-scale pour remplir A4)`)
+      console.log(`[BULLETIN_RENDER] Post-traitement: scale=65 + marges nulles (garantit 1 page A4)`)
     }
     // 2. Ajouter printArea comme definedName dans workbook.xml
     const wbFileObj = zip.file('xl/workbook.xml')
