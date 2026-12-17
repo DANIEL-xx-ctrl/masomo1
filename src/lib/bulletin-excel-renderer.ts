@@ -1,3 +1,4 @@
+
 /**
  * Bulletin Excel HTML Renderer
  *
@@ -45,6 +46,23 @@ function parseRange(range: string): { top: number; left: number; bottom: number;
   }
 }
 
+
+function fixMojibake(s: string): string {
+  return s.replace(/Ã¨/g, '\u00e8').replace(/Ã©/g, '\u00e9')
+    .replace(/Ã‰/g, '\u00c9').replace(/Â°/g, '\u00b0').replace(/â€™/g, "'")
+}
+function bulletinCss(): string {
+  return `<style>
+    @page { size: A4 portrait; margin: 12mm 5mm 6mm 5mm; }
+    body { margin: 0; padding: 0; background: #fff; font-family: 'Calibri','Segoe UI',sans-serif; font-size: 10pt; color: #1a1a1a; }
+    .bulletin-wrap { padding: 28px 12px 12px 12px; box-sizing: border-box; width: 100%; }
+    table.bulletin { border-collapse: collapse; table-layout: fixed; width: 100%; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+    table.bulletin td { border: 1px solid #d0d7de; padding: 1px 3px; font-family: 'Calibri','Segoe UI',sans-serif; font-size: 9pt; overflow: hidden; word-wrap: break-word; color: #1a1a1a; box-sizing: border-box; }
+    table.bulletin td:empty::before { content: '\00a0'; }
+    @media print { .bulletin-wrap { padding: 0; } table.bulletin { box-shadow: none; width: 100%; } }
+  </style>`
+}
+
 /**
  * Lit un fichier Excel (buffer) et génère un HTML qui reproduit fidèlement
  * l'apparence du fichier dans Excel.
@@ -65,6 +83,14 @@ export async function renderExcelToHtml(
 
   if (!ws) {
     return '<p>Aucune feuille trouvée dans le fichier Excel.</p>'
+  }
+
+  let maxRow = ws.rowCount
+  let maxCol = Math.min(ws.columnCount || 22, 22)
+  const printArea = (ws.pageSetup as any)?.printArea as string | undefined
+  if (printArea) {
+    const parsed = parseRange((printArea.split('!').pop() || '').replace(/\$/g, ''))
+    if (parsed) { maxRow = parsed.bottom; maxCol = parsed.right }
   }
 
   // ---- Collecter les merges ----
@@ -97,7 +123,7 @@ export async function renderExcelToHtml(
 
   // ---- Largeurs de colonnes ----
   const colWidths: number[] = []
-  for (let c = 1; c <= ws.columnCount; c++) {
+  for (let c = 1; c <= maxCol; c++) {
     const col = ws.getColumn(c)
     colWidths.push(col.width || 8)
   }
@@ -120,14 +146,14 @@ export async function renderExcelToHtml(
     }
   }
 
-  for (let r = 1; r <= ws.rowCount; r++) {
+  for (let r = 1; r <= maxRow; r++) {
     const row = ws.getRow(r)
     if (!row) continue
 
-    const rowHeight = row.height || 18
+    const rowHeight = row.height || 15
     const cells: string[] = []
 
-    for (let c = 1; c <= ws.columnCount; c++) {
+    for (let c = 1; c <= maxCol; c++) {
       if (coveredCells.has(`${r}:${c}`)) continue
 
       const cell = row.getCell(c)
@@ -206,18 +232,18 @@ export async function renderExcelToHtml(
       if (cell.value !== null && cell.value !== undefined) {
         const v = cell.value as any
         if (typeof v === 'object') {
-          if (v.text) content = escapeHtml(String(v.text))
+          if (v.text) content = escapeHtml(fixMojibake(String(v.text)))
           else if (v.richText) {
             content = v.richText.map((rt: any) => escapeHtml(String(rt.text))).join('')
           } else if (v.result !== undefined) {
-            content = escapeHtml(String(v.result))
+            content = escapeHtml(fixMojibake(String(v.result)))
           } else if (v.hyperlink) {
             content = escapeHtml(String(v.text || v.hyperlink))
           } else {
             content = ''
           }
         } else {
-          content = escapeHtml(String(v))
+          content = escapeHtml(fixMojibake(String(v)))
         }
       }
 
@@ -226,51 +252,15 @@ export async function renderExcelToHtml(
     }
 
     if (cells.length > 0) {
-      rows.push(`<tr style="height: ${rowHeight}px">${cells.join('')}</tr>`)
+      rows.push(`<tr style="height: ${rowHeight}pt">${cells.join('')}</tr>`)
     }
   }
 
   // ---- Construire les <col> ----
+  const totalWidth = colWidths.reduce((a, b) => a + b, 0) || 1
   const colsHtml = colWidths
-    .map((w, i) => `<col data-col="${i + 1}" style="width: ${Math.round(w * 7.5)}px">`)
+    .map((w) => `<col style="width: ${((w / totalWidth) * 100).toFixed(4)}%">`)
     .join('')
-
-  // ---- CSS global ----
-  const css = `
-    <style>
-      body {
-        margin: 0;
-        padding: 16px;
-        background: #fff;
-        font-family: 'Calibri', 'Segoe UI', sans-serif;
-        font-size: 10pt;
-        color: #1a1a1a;
-      }
-      table.bulletin {
-        border-collapse: collapse;
-        table-layout: fixed;
-        width: auto;
-        max-width: 100%;
-        box-shadow: 0 1px 4px rgba(0,0,0,0.08);
-      }
-      table.bulletin td {
-        border: 1px solid #d0d7de;
-        padding: 2px 4px;
-        font-family: 'Calibri', 'Segoe UI', sans-serif;
-        font-size: 10pt;
-        overflow: hidden;
-        word-wrap: break-word;
-        color: #1a1a1a;
-      }
-      table.bulletin td:empty::before {
-        content: '\\00a0';
-      }
-      @media print {
-        body { padding: 0; }
-        table.bulletin { box-shadow: none; }
-      }
-    </style>
-  `
 
   return `<!DOCTYPE html>
 <html lang="fr">
@@ -278,15 +268,10 @@ export async function renderExcelToHtml(
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Bulletin</title>
-  ${css}
+  ${bulletinCss()}
 </head>
 <body>
-  <table class="bulletin">
-    <colgroup>${colsHtml}</colgroup>
-    <tbody>
-      ${rows.join('\n')}
-    </tbody>
-  </table>
+  <div class="bulletin-wrap"><table class="bulletin"><colgroup>${colsHtml}</colgroup><tbody>${rows.join('\n')}</tbody></table></div>
 </body>
 </html>`
 }
@@ -309,8 +294,8 @@ export async function renderExcelToHtmlFragment(
   sheetName?: string
 ): Promise<string> {
   const fullHtml = await renderExcelToHtml(buffer, sheetName)
-  const match = fullHtml.match(/<table[\s\S]*<\/table>/)
-  return match ? match[0] : '<p>Erreur de rendu</p>'
+  const match = fullHtml.match(/<div class="bulletin-wrap">[\s\S]*<\/div>/)
+  return bulletinCss() + (match ? match[0] : '<p>Erreur de rendu</p>')
 }
 
 /**
@@ -398,7 +383,7 @@ export async function extractExcelData(
       }
 
       const data: ExcelCellData = {
-        content: content.trim(),
+        content: fixMojibake(content).trim(),
         row: r,
         col: c,
         rowspan: merge?.rowspan || 1,
