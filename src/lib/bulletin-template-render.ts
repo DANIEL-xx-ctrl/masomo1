@@ -2527,18 +2527,44 @@ export async function renderBulletinFromTemplate(params: {
   //       On ne depend plus des VLOOKUP â€” on remplit chaque ligne du BULLETIN
   //       ligne par ligne, en respectant la sÃ©lection (trimestre/pÃ©riode).
   if (bulletinWsExceljs) {
-    // âš  Agrandir la largeur du bulletin pour qu'il remplisse TOUTE la page A4 portrait
-    // tout en restant sur UNE SEULE page.
+    // Agrandir la colonne A pour que le bulletin remplisse TOUTE la largeur
+    // de la page A4 portrait, tout en restant sur UNE SEULE page.
     //
-    // Calcul: A4 ratio W/H = 8.27/11.69 = 0.707
-    // Template naturel: 141.68 units (10.33 in) x 1185 pts (16.45 in) â†’ ratio = 0.628
-    // Pour que fit-to-page remplisse 100% largeur ET hauteur, il faut ratio = 0.707.
-    // Avec height â‰ˆ 16.88 in (aprÃ¨s ajustements), width doit Ãªtre = 11.94 in = 164 units.
-    // Soit col A += 22 units (32.71 â†’ 54.71).
-    // Ã€ l'Ã©chelle 69%: width = 11.94 * 0.69 = 8.24 in (99.6% A4), height = 16.88 * 0.69 = 11.65 in (99.7% A4)
+    // Pourquoi dynamique et pas un +22 fixe :
+    // avec fitToWidth=1 + fitToHeight=1, Excel choisit l'echelle la plus
+    // petite des deux. Si le bulletin est proportionnellement plus haut que
+    // large (cas de la 6e, allongee par le petit tableau RESULTAT/TENAFEP),
+    // c'est la hauteur qui limite et il reste des marges blanches a gauche
+    // et a droite. On elargit donc la colonne A jusqu'a ce que le ratio
+    // largeur/hauteur du bulletin egale celui du A4 portrait (210/297).
+    //
+    // Conversions (calibrees sur le template) :
+    //   1 unite de largeur de colonne ~= 0.0729 pouce
+    //   hauteur de ligne ExcelJS = points (72 points = 1 pouce)
     const currentColA = bulletinWsExceljs.getColumn(1).width || 32.71
-    bulletinWsExceljs.getColumn(1).width = currentColA + 22.0
-    console.log(`[BULLETIN_RENDER] Colonne A Ã©largie: ${currentColA} â†’ ${currentColA + 22.0} (pour remplir largeur A4 Ã  100%)`)
+    let totalWidthUnits = 0
+    for (let c = 1; c <= 22; c++) {
+      totalWidthUnits += bulletinWsExceljs.getColumn(c).width || 8.43
+    }
+    // Derniere ligne reellement remplie (ignore les lignes vides du template)
+    let lastFilledRow = bulletinWsExceljs.rowCount
+    for (let r = bulletinWsExceljs.rowCount; r >= 1; r--) {
+      let hasValue = false
+      for (let c = 1; c <= 22; c++) {
+        const v = bulletinWsExceljs.getRow(r).getCell(c).value
+        if (v !== null && v !== undefined && String(typeof v === 'object' && 'result' in v ? (v as { result?: unknown }).result ?? '' : v).trim()) { hasValue = true; break }
+      }
+      if (hasValue) { lastFilledRow = r; break }
+    }
+    let totalHeightPt = 0
+    for (let r = 1; r <= lastFilledRow; r++) {
+      totalHeightPt += bulletinWsExceljs.getRow(r).height || 15
+    }
+    const targetWidthUnits = ((totalHeightPt / 72) * (210 / 297)) / 0.0729
+    // Au minimum l'ancien +22, au maximum +55 pour ne pas ecraser le reste
+    const extraColA = Math.min(55, Math.max(22, targetWidthUnits - totalWidthUnits))
+    bulletinWsExceljs.getColumn(1).width = currentColA + extraColA
+    console.log(`[BULLETIN_RENDER] Colonne A elargie: ${currentColA} -> ${currentColA + extraColA} (+${extraColA.toFixed(1)}, niveau=${level}, largeur totale=${totalWidthUnits.toFixed(1)} unites, hauteur=${totalHeightPt.toFixed(0)}pt, derniere ligne=${lastFilledRow})`)
 
     // âš  Fixer la hauteur de la ligne 65 (vide entre SIGNATURE et RESULTAT FINAL).
     // Dans le template, row 65 a height=5.25 (trop petit). On la met Ã  15.95 (mÃªme que row 64).
