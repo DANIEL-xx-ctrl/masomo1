@@ -763,7 +763,8 @@ async function fillRankPerColumn(
         cell.value = `${colRank}${colRank === 1 ? 'er' : 'Ã¨me'}`
         // âš  RÃ©duire la police pour que le rang tienne dans la cellule
         // (les cellules sont Ã©troites, "1er"/"2Ã¨me" doit tenir)
-        cell.font = { size: 7, bold: true }
+        cell.font = { name: 'Times New Roman', size: 10, bold: true, color: { argb: 'FF000000' } }
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } }
         cell.alignment = { horizontal: 'center', vertical: 'middle' }
       }
     } catch {
@@ -1451,7 +1452,8 @@ async function fillBulletinSheetDirectly(
       const cell = maximaRow.getCell(col)
       cell.value = val > 0 ? val : null
       // âš  RÃ©duire la police pour MAXIMA (les valeurs sont grandes)
-      cell.font = { size: 7, bold: true }
+      cell.font = { name: 'Times New Roman', size: 10, bold: true, color: { argb: 'FF000000' } }
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } }
       cell.alignment = { horizontal: 'center', vertical: 'middle' }
     }
     maximaRow.commit()
@@ -1810,7 +1812,7 @@ async function fillBulletinSheetDirectly(
     // Moyenne Ã‰cole (col B-D merged) = moyEcole
     const moyCell = bulletinWs.getRow(moyEcoleRow).getCell(2)
     moyCell.value = moyEcole
-    moyCell.font = { size: 9, bold: true }
+    moyCell.font = { size: 10, bold: true }
     moyCell.alignment = { horizontal: 'center', vertical: 'middle' }
     console.log(`[BULLETIN_FILL] Petit tableau: Moyenne Ã‰cole = ${moyEcole}/50 (row ${moyEcoleRow})`)
   }
@@ -2566,6 +2568,42 @@ export async function renderBulletinFromTemplate(params: {
     bulletinWsExceljs.getColumn(1).width = currentColA + extraColA
     console.log(`[BULLETIN_RENDER] Colonne A elargie: ${currentColA} -> ${currentColA + extraColA} (+${extraColA.toFixed(1)}, niveau=${level}, largeur totale=${totalWidthUnits.toFixed(1)} unites, hauteur=${totalHeightPt.toFixed(0)}pt, derniere ligne=${lastFilledRow})`)
 
+    // Largeurs explicites B-V : dans le template ces colonnes n'ont pas de
+    // largeur custom, Excel les affiche trop etroites et les en-tetes
+    // "1e P" / "2e P" (colonnes C et D) sont ecrases/illisibles.
+    // Periodes (C,D,I,J,O,P) un peu plus larges, PTS OBT aussi.
+    const colWidths: Record<number, number> = {
+      2: 4.6, 3: 4.9, 4: 4.9, 5: 4.9, 6: 5.2, 7: 5.2, 8: 5.2,
+      9: 4.9, 10: 4.9, 11: 4.9, 12: 5.2, 13: 5.2, 14: 5.2,
+      15: 4.9, 16: 4.9, 17: 4.9, 18: 5.2, 19: 5.2, 20: 5.2,
+      21: 5.0, 22: 5.4,
+    }
+    for (let c = 2; c <= 22; c++) {
+      bulletinWsExceljs.getColumn(c).width = colWidths[c]
+    }
+    // En-tetes ligne 9 lisibles : police 9, retour a la ligne, centre
+    for (let c = 2; c <= 22; c++) {
+      const hCell = bulletinWsExceljs.getRow(9).getCell(c)
+      if (hCell.value) {
+        hCell.font = { ...(hCell.font || {}), size: 9, bold: true }
+        hCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: false, shrinkToFit: true }
+      }
+    }
+    const headerLabels = ['MAX','1è P','2è P','MAX EX','PTS OBT','MAX','PTS OBT','3è P','4è P','MAX EX','PTS OBT','MAX','PTS OBT','5è P','6è P','MAX EX','PTS OBT','MAX','PTS OBT','MAX','PTS OBT']
+    headerLabels.forEach((label, i) => { bulletinWsExceljs.getRow(9).getCell(i + 2).value = label })
+    bulletinWsExceljs.getRow(9).height = 18
+    bulletinWsExceljs.getRow(10).height = 12
+    // Marges : le haut descend un peu (0.35") pour aerer l'en-tete,
+    // cotes et bas a 0.15" pour remplir la page en largeur.
+    bulletinWsExceljs.pageSetup.margins = {
+      left: 0.15, right: 0.15, top: 0.35, bottom: 0.15, header: 0, footer: 0,
+    }
+    bulletinWsExceljs.pageSetup.fitToPage = true
+    bulletinWsExceljs.pageSetup.fitToWidth = 1
+    bulletinWsExceljs.pageSetup.fitToHeight = 1
+    bulletinWsExceljs.pageSetup.paperSize = 9
+    bulletinWsExceljs.pageSetup.orientation = 'portrait'
+
     // âš  Fixer la hauteur de la ligne 65 (vide entre SIGNATURE et RESULTAT FINAL).
     // Dans le template, row 65 a height=5.25 (trop petit). On la met Ã  15.95 (mÃªme que row 64).
     const row64Height = bulletinWsExceljs.getRow(64).height || 15.95
@@ -3140,14 +3178,14 @@ export async function renderBulletinFromTemplate(params: {
     if (sheetXml.includes('<pageMargins')) {
       const newXml = sheetXml.replace(
         /<pageMargins[^/]*\/>/,
-        '<pageMargins left="0" right="0" top="0" bottom="0" header="0" footer="0"/>'
+        '<pageMargins left="0.15" right="0.15" top="0.35" bottom="0.15" header="0" footer="0"/>'
       )
       if (newXml !== sheetXml) { sheetXml = newXml; modified = true }
     } else {
       // Ajouter <pageMargins> avant <pageSetup>
       sheetXml = sheetXml.replace(
         /<pageSetup/,
-        '<pageMargins left="0" right="0" top="0" bottom="0" header="0" footer="0"/><pageSetup'
+        '<pageMargins left="0.15" right="0.15" top="0.35" bottom="0.15" header="0" footer="0"/><pageSetup'
       )
       modified = true
     }
