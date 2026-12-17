@@ -1,33 +1,33 @@
 /**
- * Bulletin Template Render — Génère un bulletin rempli à partir d'un
- * template Excel uploadé par promotion.
+ * Bulletin Template Render â€” GÃ©nÃ¨re un bulletin rempli Ã  partir d'un
+ * template Excel uploadÃ© par promotion.
  *
  * Flux :
- *   1. findTemplateForStudent(studentId) → trouve le BulletinTemplate
- *      correspondant au niveau (1-12) de la classe de l'élève.
+ *   1. findTemplateForStudent(studentId) â†’ trouve le BulletinTemplate
+ *      correspondant au niveau (1-12) de la classe de l'Ã©lÃ¨ve.
  *   2. renderBulletinFromTemplate({ studentId, classId, schoolYear })
- *      → charge le MediaFile (xlsx base64), trouve la bonne feuille LISTE,
- *      efface les lignes de données (rows 3+), insère UNE ligne avec
- *      l'identité de l'élève + ses notes placées dans les colonnes
- *      correspondant aux en-têtes de cours.
- *      → renvoie un Buffer xlsx prêt à l'export.
+ *      â†’ charge le MediaFile (xlsx base64), trouve la bonne feuille LISTE,
+ *      efface les lignes de donnÃ©es (rows 3+), insÃ¨re UNE ligne avec
+ *      l'identitÃ© de l'Ã©lÃ¨ve + ses notes placÃ©es dans les colonnes
+ *      correspondant aux en-tÃªtes de cours.
+ *      â†’ renvoie un Buffer xlsx prÃªt Ã  l'export.
  *
  * Feuille LISTE (format BULLETINSENTETES.xlsx) :
- *   - Row 1 : en-têtes identité (cols 1-11) + noms matières (col 12+,
- *             une matière tous les 9 colonnes)
- *   - Row 2 : labels période/examen (1er, 2èP, EX, 3èP, 4èP, EX, 5èP, 6èP, EX)
- *   - Row 3+ : une ligne par élève
+ *   - Row 1 : en-tÃªtes identitÃ© (cols 1-11) + noms matiÃ¨res (col 12+,
+ *             une matiÃ¨re tous les 9 colonnes)
+ *   - Row 2 : labels pÃ©riode/examen (1er, 2Ã¨P, EX, 3Ã¨P, 4Ã¨P, EX, 5Ã¨P, 6Ã¨P, EX)
+ *   - Row 3+ : une ligne par Ã©lÃ¨ve
  *
- * Mapping des 9 colonnes d'une matière vers (trimester, type) :
- *   index 0 → T1, 1ère période
- *   index 1 → T1, 2ème période
- *   index 2 → T1, examen
- *   index 3 → T2, 1ère période
- *   index 4 → T2, 2ème période
- *   index 5 → T2, examen
- *   index 6 → T3, 1ère période
- *   index 7 → T3, 2ème période
- *   index 8 → T3, examen
+ * Mapping des 9 colonnes d'une matiÃ¨re vers (trimester, type) :
+ *   index 0 â†’ T1, 1Ã¨re pÃ©riode
+ *   index 1 â†’ T1, 2Ã¨me pÃ©riode
+ *   index 2 â†’ T1, examen
+ *   index 3 â†’ T2, 1Ã¨re pÃ©riode
+ *   index 4 â†’ T2, 2Ã¨me pÃ©riode
+ *   index 5 â†’ T2, examen
+ *   index 6 â†’ T3, 1Ã¨re pÃ©riode
+ *   index 7 â†’ T3, 2Ã¨me pÃ©riode
+ *   index 8 â†’ T3, examen
  */
 
 import * as XLSX from 'xlsx'
@@ -39,22 +39,22 @@ import { detectLevel, levelLabel } from '@/lib/bulletin-parser'
 // ---- Types ----
 
 export interface RenderResult {
-  /** Buffer du fichier xlsx modifié (prêt pour export Excel ou conversion PDF/Word). */
+  /** Buffer du fichier xlsx modifiÃ© (prÃªt pour export Excel ou conversion PDF/Word). */
   buffer: Buffer
-  /** Nom de feuille LISTE utilisée. */
+  /** Nom de feuille LISTE utilisÃ©e. */
   sheetName: string
-  /** Niveau (1-12) détecté pour l'élève. */
+  /** Niveau (1-12) dÃ©tectÃ© pour l'Ã©lÃ¨ve. */
   level: number
-  /** Template utilisé. */
+  /** Template utilisÃ©. */
   templateId: string
   templateName: string
-  /** Nombre de matières détectées dans la feuille LISTE. */
+  /** Nombre de matiÃ¨res dÃ©tectÃ©es dans la feuille LISTE. */
   subjectsCount: number
-  /** Nombre de notes insérées pour l'élève. */
+  /** Nombre de notes insÃ©rÃ©es pour l'Ã©lÃ¨ve. */
   gradesInserted: number
-  /** Total obtenu annuel (TOTAUX col V) — lu directement depuis le bulletin rendu. */
+  /** Total obtenu annuel (TOTAUX col V) â€” lu directement depuis le bulletin rendu. */
   annualTotal: number
-  /** Max annuel (MAXIMA col U) — lu directement depuis le bulletin rendu. */
+  /** Max annuel (MAXIMA col U) â€” lu directement depuis le bulletin rendu. */
   annualMax: number
 }
 
@@ -66,18 +66,18 @@ export interface RenderError {
 // ---- Helpers ----
 
 /** Post-traite un buffer xlsx pour ajouter `<calcPr fullCalcOnLoad="1"/>`
- *  dans workbook.xml. SheetJS (community) n'écrit PAS cet attribut — il faut
- *  le faire à la main en dézippant le xlsx, modifiant le XML, puis re-zippant.
+ *  dans workbook.xml. SheetJS (community) n'Ã©crit PAS cet attribut â€” il faut
+ *  le faire Ã  la main en dÃ©zippant le xlsx, modifiant le XML, puis re-zippant.
  *
  *  Pourquoi c'est critique :
- *    - SheetJS ne calcule PAS les formules — il garde les valeurs cachées (.v)
+ *    - SheetJS ne calcule PAS les formules â€” il garde les valeurs cachÃ©es (.v)
  *      telles quelles.
- *    - Après modification de LISTE + BULLETIN!I3, les 247 formules VLOOKUP ont
- *      des valeurs cachées STALE (de l'ancien élève).
- *    - Sans fullCalcOnLoad, Excel peut afficher les valeurs stale jusqu'à ce
+ *    - AprÃ¨s modification de LISTE + BULLETIN!I3, les 247 formules VLOOKUP ont
+ *      des valeurs cachÃ©es STALE (de l'ancien Ã©lÃ¨ve).
+ *    - Sans fullCalcOnLoad, Excel peut afficher les valeurs stale jusqu'Ã  ce
  *      que l'utilisateur appuie sur F9.
  *    - Avec fullCalcOnLoad, Excel ET LibreOffice recalculent toutes les
- *      formules à l'ouverture du fichier → valeurs correctes immédiatement.
+ *      formules Ã  l'ouverture du fichier â†’ valeurs correctes immÃ©diatement.
  */
 async function addFullCalcOnLoad(xlsxBuffer: Buffer): Promise<Buffer> {
   try {
@@ -87,14 +87,14 @@ async function addFullCalcOnLoad(xlsxBuffer: Buffer): Promise<Buffer> {
 
     let xml = await wbXmlFile.async('string')
 
-    // Si calcPr est déjà présent, on le remplace
+    // Si calcPr est dÃ©jÃ  prÃ©sent, on le remplace
     if (/<calcPr[^>]*\/>/.test(xml)) {
       xml = xml.replace(/<calcPr[^>]*\/>/, '<calcPr fullCalcOnLoad="1" calcMode="auto"/>')
     } else if (/<calcPr[^>]*>.*?<\/calcPr>/.test(xml)) {
       xml = xml.replace(/<calcPr[^>]*>.*?<\/calcPr>/, '<calcPr fullCalcOnLoad="1" calcMode="auto"/>')
     } else {
-      // Pas de calcPr — on l'insère avant </workbook>
-      // On l'insère après <sheets>...</sheets> pour être sûr d'être au bon endroit
+      // Pas de calcPr â€” on l'insÃ¨re avant </workbook>
+      // On l'insÃ¨re aprÃ¨s <sheets>...</sheets> pour Ãªtre sÃ»r d'Ãªtre au bon endroit
       const sheetsClose = '</sheets>'
       if (xml.includes(sheetsClose)) {
         xml = xml.replace(
@@ -116,13 +116,13 @@ async function addFullCalcOnLoad(xlsxBuffer: Buffer): Promise<Buffer> {
     return Buffer.from(outBuf)
   } catch (err) {
     console.warn('[BULLETIN_RENDER] addFullCalcOnLoad failed:', err instanceof Error ? err.message : err)
-    // En cas d'erreur, on retourne le buffer original — le fichier reste
+    // En cas d'erreur, on retourne le buffer original â€” le fichier reste
     // utilisable, juste sans recalcul auto.
     return xlsxBuffer
   }
 }
 
-/** Convertit un numéro de colonne (1-based) en lettre Excel (A, B, ..., Z, AA, ...). */
+/** Convertit un numÃ©ro de colonne (1-based) en lettre Excel (A, B, ..., Z, AA, ...). */
 function colNumberToLetter(num: number): string {
   let result = ''
   let n = num
@@ -134,7 +134,7 @@ function colNumberToLetter(num: number): string {
   return result
 }
 
-/** Convertit une lettre de colonne Excel en numéro (1-based). */
+/** Convertit une lettre de colonne Excel en numÃ©ro (1-based). */
 function colLetterToNumber(letter: string): number {
   let result = 0
   for (let i = 0; i < letter.length; i++) {
@@ -144,22 +144,22 @@ function colLetterToNumber(letter: string): number {
 }
 
 /** Recalcule les formules VLOOKUP de la feuille BULLETIN en utilisant les
- *  données fraîchement insérées dans la feuille LISTE.
+ *  donnÃ©es fraÃ®chement insÃ©rÃ©es dans la feuille LISTE.
  *
- *  Pourquoi : ni ExcelJS ni SheetJS ne calculent les formules. Après avoir
- *  modifié LISTE + BULLETIN!I3, les valeurs cachées des 247 formules VLOOKUP
- *  sont STALE (elles reflètent l'ancien élève du template). Cette fonction
- *  parcourt chaque cellule de BULLETIN, détecte les formules VLOOKUP,
- *  recherche la valeur dans LISTE, et met à jour le `.result` de la cellule.
+ *  Pourquoi : ni ExcelJS ni SheetJS ne calculent les formules. AprÃ¨s avoir
+ *  modifiÃ© LISTE + BULLETIN!I3, les valeurs cachÃ©es des 247 formules VLOOKUP
+ *  sont STALE (elles reflÃ¨tent l'ancien Ã©lÃ¨ve du template). Cette fonction
+ *  parcourt chaque cellule de BULLETIN, dÃ©tecte les formules VLOOKUP,
+ *  recherche la valeur dans LISTE, et met Ã  jour le `.result` de la cellule.
  *
- *  Pattern géré :
+ *  Pattern gÃ©rÃ© :
  *    =IF(I3<>"",VLOOKUP(I3,LISTE!A3:HP72,N,FALSE),"")
  *    =IF(I3<>"",VLOOKUP(I3,LISTE!$A$3:$HP$72,N,FALSE),"")
  *
  *  Sans cette fonction :
- *    - L'aperçu HTML (ExcelJS) affiche des valeurs stale
+ *    - L'aperÃ§u HTML (ExcelJS) affiche des valeurs stale
  *    - L'export Word (html-to-docx) affiche des valeurs stale
- *    - Sur Vercel (pas de LibreOffice), l'aperçu et le PDF sont cassés
+ *    - Sur Vercel (pas de LibreOffice), l'aperÃ§u et le PDF sont cassÃ©s
  */
 function recalculateBulletinFormulas(
   wb: ExcelJS.Workbook,
@@ -173,15 +173,15 @@ function recalculateBulletinFormulas(
     return
   }
 
-  // Récupérer la clé de recherche (BULLETIN!I3 = nom de l'élève)
+  // RÃ©cupÃ©rer la clÃ© de recherche (BULLETIN!I3 = nom de l'Ã©lÃ¨ve)
   const i3Cell = bulletinWs.getCell('I3')
   let lookupValue: string
   if (i3Cell.value === null || i3Cell.value === undefined) {
-    console.warn('[RECALC] BULLETIN!I3 is empty — no lookup value')
+    console.warn('[RECALC] BULLETIN!I3 is empty â€” no lookup value')
     return
   }
   if (typeof i3Cell.value === 'object' && 'formula' in i3Cell.value) {
-    // I3 a une formule (ne devrait pas, on l'a remplacée par une valeur)
+    // I3 a une formule (ne devrait pas, on l'a remplacÃ©e par une valeur)
     lookupValue = String((i3Cell.value as { result?: unknown }).result || '')
   } else {
     lookupValue = String(i3Cell.value)
@@ -212,22 +212,22 @@ function recalculateBulletinFormulas(
         const formulaObj = cell.value as { formula: string; result?: unknown }
         const formula = formulaObj.formula || ''
 
-        // Vérifier si c'est un IF avec VLOOKUP
+        // VÃ©rifier si c'est un IF avec VLOOKUP
         const match = formula.match(vlookupRegex)
         if (!match) return
 
         const startCol = match[1] // ex: "A"
         const startRow = parseInt(match[2], 10) // ex: 3
-        const colIndex = parseInt(match[5], 10) // ex: 8 (1-based, relatif au début de la plage)
+        const colIndex = parseInt(match[5], 10) // ex: 8 (1-based, relatif au dÃ©but de la plage)
 
         // Calculer la colonne de retour :
-        // La plage commence à startCol, le VLOOKUP retourne la colonne à
+        // La plage commence Ã  startCol, le VLOOKUP retourne la colonne Ã 
         // l'offset colIndex-1 depuis startCol.
         const startColNum = colLetterToNumber(startCol)
         const returnColNum = startColNum + colIndex - 1
         const returnColLetter = colNumberToLetter(returnColNum)
 
-        // Chercher lookupValue dans la colonne startCol de LISTE (rows startRow → endRow)
+        // Chercher lookupValue dans la colonne startCol de LISTE (rows startRow â†’ endRow)
         let result: unknown = ''
         for (let r = startRow; r <= listeWs.rowCount; r++) {
           const lookupCell = listeWs.getCell(`${startCol}${r}`)
@@ -241,7 +241,7 @@ function recalculateBulletinFormulas(
             cellValue = String(lookupCell.value)
           }
           if (cellValue.trim() === lookupValue.trim()) {
-            // Trouvé ! Récupérer la valeur de retour
+            // TrouvÃ© ! RÃ©cupÃ©rer la valeur de retour
             const returnCell = listeWs.getCell(`${returnColLetter}${r}`)
             if (returnCell.value === null || returnCell.value === undefined) {
               result = ''
@@ -254,16 +254,16 @@ function recalculateBulletinFormulas(
           }
         }
 
-        // Mettre à jour le résultat caché de la cellule
+        // Mettre Ã  jour le rÃ©sultat cachÃ© de la cellule
         formulaObj.result = result
 
-        // ⚠ CRITIQUE : Remplacer la formule par sa valeur calculée.
-        // ExcelJS ne préserve pas toujours le `.result` quand on écrit le
-        // buffer — le rendu HTML (renderExcelToHtmlFragment) peut alors
+        // âš  CRITIQUE : Remplacer la formule par sa valeur calculÃ©e.
+        // ExcelJS ne prÃ©serve pas toujours le `.result` quand on Ã©crit le
+        // buffer â€” le rendu HTML (renderExcelToHtmlFragment) peut alors
         // afficher les valeurs STALE du template original au lieu des
-        // valeurs recalculées.
-        // En remplaçant la cellule par une valeur simple (sans formule),
-        // on garantit que le preview HTML affiche les bonnes données.
+        // valeurs recalculÃ©es.
+        // En remplaÃ§ant la cellule par une valeur simple (sans formule),
+        // on garantit que le preview HTML affiche les bonnes donnÃ©es.
         // L'utilisateur qui ouvre le fichier dans Excel verra les valeurs
         // directement (pas besoin de F9).
         cell.value = result as string | number | boolean | null
@@ -276,9 +276,9 @@ function recalculateBulletinFormulas(
   console.log(`[RECALC] Recalculated ${recalculated} VLOOKUP formulas out of ${totalFormulas} total formulas in BULLETIN`)
 }
 
-/** Détecte le numéro de niveau (1-12) à partir du nom de classe. */
+/** DÃ©tecte le numÃ©ro de niveau (1-12) Ã  partir du nom de classe. */
 function detectClassLevel(className: string, classLevel?: string | null): number {
-  // Priorité au nom de classe (ex: "4ème ANNEE")
+  // PrioritÃ© au nom de classe (ex: "4Ã¨me ANNEE")
   if (className) {
     const l = detectLevel(className)
     if (l > 0) return l
@@ -290,21 +290,21 @@ function detectClassLevel(className: string, classLevel?: string | null): number
   return 0
 }
 
-/** Trouve la feuille LISTE pour un niveau donné.
- *  Patterns testés (par ordre de priorité) :
- *    - "LISTE 1ère", "LISTE 2è", "LISTE 3è", "LISTE 4è", "LISTE 5è", "LISTE 6è"
+/** Trouve la feuille LISTE pour un niveau donnÃ©.
+ *  Patterns testÃ©s (par ordre de prioritÃ©) :
+ *    - "LISTE 1Ã¨re", "LISTE 2Ã¨", "LISTE 3Ã¨", "LISTE 4Ã¨", "LISTE 5Ã¨", "LISTE 6Ã¨"
  *    - "LISTE 1", "LISTE 2", ... (format alternatif)
  *    - "LISTE" (single sheet)
  *    - "BULLETIN" (fallback si le template ne contient qu'une feuille bulletin)
- *    - première feuille du classeur
+ *    - premiÃ¨re feuille du classeur
  */
 function findListeSheet(sheetNames: string[], level: number): string {
   // Pretty level label suffixes commonly used in BULLETINSENTETES.xlsx
   const levelSuffixes = [
-    `LISTE ${level}ère`,
-    `LISTE ${level}è`,
+    `LISTE ${level}Ã¨re`,
+    `LISTE ${level}Ã¨`,
     `LISTE ${level}eme`,
-    `LISTE ${level}ème`,
+    `LISTE ${level}Ã¨me`,
     `LISTE ${level}eme`,
     `LISTE ${level}`,
     `LISTE ${level}ER`,
@@ -324,15 +324,15 @@ function findListeSheet(sheetNames: string[], level: number): string {
   return sheetNames[0]
 }
 
-/** Extrait le nom de matière du header brut.
- *  Headers de LISTE 1ère : "DOMAINE DES LANGUES-LANGUES CONGOLAISES-Expression 0rale"
- *  → on garde le dernier segment après '-' comme nom de matière.
- *  Headers de LISTE 4è : "Exp. Orale & Vocabulaire" (pas de tiret) → on garde tel quel.
+/** Extrait le nom de matiÃ¨re du header brut.
+ *  Headers de LISTE 1Ã¨re : "DOMAINE DES LANGUES-LANGUES CONGOLAISES-Expression 0rale"
+ *  â†’ on garde le dernier segment aprÃ¨s '-' comme nom de matiÃ¨re.
+ *  Headers de LISTE 4Ã¨ : "Exp. Orale & Vocabulaire" (pas de tiret) â†’ on garde tel quel.
  */
 function extractSubjectName(rawHeader: string): string {
   const s = String(rawHeader).trim()
   if (!s) return ''
-  // Si la cellule contient '-' comme séparateur hiérarchique, on prend le dernier segment
+  // Si la cellule contient '-' comme sÃ©parateur hiÃ©rarchique, on prend le dernier segment
   if (s.includes('-')) {
     const segments = s.split('-').map((seg) => seg.trim()).filter(Boolean)
     if (segments.length > 0) return segments[segments.length - 1]
@@ -359,11 +359,11 @@ interface SubjectColumn {
   rawHeader: string
   /** Nom extrait (dernier segment). */
   subjectName: string
-  /** Index de la première colonne (0-based) parmi les 9 colonnes de la matière. */
+  /** Index de la premiÃ¨re colonne (0-based) parmi les 9 colonnes de la matiÃ¨re. */
   startCol: number
 }
 
-/** Détecte les colonnes de matières dans la row 1 (header). */
+/** DÃ©tecte les colonnes de matiÃ¨res dans la row 1 (header). */
 function identifySubjectColumns(headerRow: unknown[]): SubjectColumn[] {
   const subjects: SubjectColumn[] = []
   const startCol = 11 // 0-based ; col 12 Excel = index 11
@@ -373,20 +373,20 @@ function identifySubjectColumns(headerRow: unknown[]): SubjectColumn[] {
   for (let col = startCol; col < headerRow.length; col++) {
     const raw = headerRow[col]
     if (raw === null || raw === undefined || String(raw).trim() === '') {
-      // Cellule vide : on continue (matière multi-colonnes — seule la 1ère colonne a le nom)
+      // Cellule vide : on continue (matiÃ¨re multi-colonnes â€” seule la 1Ã¨re colonne a le nom)
       columnPositionInSubject++
       continue
     }
     const rawHeader = String(raw).trim()
     const normalized = rawHeader.toLowerCase()
-    // Terminator : "classement" ou "proclamation" → on arrête
+    // Terminator : "classement" ou "proclamation" â†’ on arrÃªte
     if (normalized.includes('classement') || normalized.includes('proclam')) {
       if (current) subjects.push(current)
       current = null
       break
     }
-    // Nouvelle matière si on est à la position 9 (fin du groupe précédent)
-    // ou si le header est différent du précédent ET non-vide.
+    // Nouvelle matiÃ¨re si on est Ã  la position 9 (fin du groupe prÃ©cÃ©dent)
+    // ou si le header est diffÃ©rent du prÃ©cÃ©dent ET non-vide.
     if (columnPositionInSubject >= 9 || !current || (current && rawHeader !== current.rawHeader && columnPositionInSubject > 0)) {
       if (current) subjects.push(current)
       current = {
@@ -405,17 +405,17 @@ function identifySubjectColumns(headerRow: unknown[]): SubjectColumn[] {
   return subjects
 }
 
-/** Trouve les matières DB qui correspondent au nom extrait du header.
- *  Gère les headers composés avec "&" (ex: "Exp. Orale & Vocabulaire")
- *  en splittant et en matchant chaque sous-nom séparément.
- *  Renvoie un tableau (possiblement plusieurs matières si header composé). */
+/** Trouve les matiÃ¨res DB qui correspondent au nom extrait du header.
+ *  GÃ¨re les headers composÃ©s avec "&" (ex: "Exp. Orale & Vocabulaire")
+ *  en splittant et en matchant chaque sous-nom sÃ©parÃ©ment.
+ *  Renvoie un tableau (possiblement plusieurs matiÃ¨res si header composÃ©). */
 async function matchSubjectsToDb(
   subjectName: string,
   rawHeader: string,
   institutionId: string,
   subjectCache: Map<string, { id: string; name: string; title: string | null; subtitle: string | null }[]>
 ): Promise<{ id: string; name: string; title: string | null; subtitle: string | null }[]> {
-  // Utilise le cache pour éviter de requêter la DB à chaque matière
+  // Utilise le cache pour Ã©viter de requÃªter la DB Ã  chaque matiÃ¨re
   let subjects = subjectCache.get(institutionId)
   if (!subjects) {
     const all = await db.subject.findMany({
@@ -426,10 +426,10 @@ async function matchSubjectsToDb(
     subjectCache.set(institutionId, subjects)
   }
 
-  // Helper : normalise en remplaçant 0 → o (typo "Expression 0rale")
-  // ⚠ CASE-SENSITIVE : ne PAS lowercaser. On normalise seulement les
+  // Helper : normalise en remplaÃ§ant 0 â†’ o (typo "Expression 0rale")
+  // âš  CASE-SENSITIVE : ne PAS lowercaser. On normalise seulement les
   // accents et la ponctuation. Ainsi "Expression orale" (o minuscule)
-  // et "Expression Orale" (O majuscule) sont traités comme DIFFÉRENTS.
+  // et "Expression Orale" (O majuscule) sont traitÃ©s comme DIFFÃ‰RENTS.
   const norm = (s: string | null | undefined) => {
     if (!s) return ''
     return String(s)
@@ -441,55 +441,55 @@ async function matchSubjectsToDb(
       .trim()
   }
 
-  /** Match TOUTES les matières DB correspondantes (ex: deux "Expression Orale"). */
+  /** Match TOUTES les matiÃ¨res DB correspondantes (ex: deux "Expression Orale"). */
   const matchAll = (queryName: string): { id: string; name: string; title: string | null; subtitle: string | null }[] => {
     const target = norm(queryName)
     if (!target) return []
 
-    // 1. Match exact sur le nom (normalisé, avec 0→o) — peut matcher plusieurs
+    // 1. Match exact sur le nom (normalisÃ©, avec 0â†’o) â€” peut matcher plusieurs
     const exacts = subjects!.filter((s) => norm(s.name) === target)
     if (exacts.length > 0) return exacts
 
-    // 2. Match permissif : "exp orale" ≈ "expression orale"
-    //    Soit par inclusion stricte, soit par préfixe (pour "Exp." vs "Expression").
+    // 2. Match permissif : "exp orale" â‰ˆ "expression orale"
+    //    Soit par inclusion stricte, soit par prÃ©fixe (pour "Exp." vs "Expression").
     const permissifs = subjects!.filter((s) => {
       const sName = norm(s.name)
       if (!sName || sName.length < 3) return false
-      // Égalité
+      // Ã‰galitÃ©
       if (sName === target) return true
       // Inclusion dans un sens ou l'autre
       if (sName.length >= 4 && target.includes(sName)) return true
       if (target.length >= 4 && sName.includes(target)) return true
-      // Préfixe du premier mot : "exp" prefix of "expression"
-      // (pour les abréviations "Exp." → "Expression", "Conjug." → "Conjugaison", "Orth." → "Orthographe")
+      // PrÃ©fixe du premier mot : "exp" prefix of "expression"
+      // (pour les abrÃ©viations "Exp." â†’ "Expression", "Conjug." â†’ "Conjugaison", "Orth." â†’ "Orthographe")
       const targetFirstWord = target.split(' ')[0]
       const sNameFirstWord = sName.split(' ')[0]
       if (targetFirstWord.length >= 3 && sNameFirstWord.startsWith(targetFirstWord)) {
-        // Et le reste du target doit être proche du reste du sName
+        // Et le reste du target doit Ãªtre proche du reste du sName
         const targetRest = target.split(' ').slice(1).join(' ')
         const sNameRest = sName.split(' ').slice(1).join(' ')
         if (!targetRest || !sNameRest) return true
         if (sNameRest === targetRest || sNameRest.includes(targetRest) || targetRest.includes(sNameRest)) return true
       }
-      // Si target est un préfixe de sName au début (ex: "conjug" prefix of "conjugaison")
+      // Si target est un prÃ©fixe de sName au dÃ©but (ex: "conjug" prefix of "conjugaison")
       if (target.length >= 4 && sName.startsWith(target)) return true
       return false
     })
     return permissifs
   }
 
-  // Split sur "&" et "-" pour les headers composés.
+  // Split sur "&" et "-" pour les headers composÃ©s.
   // IMPORTANT : on utilise rawHeader (header brut complet) et non subjectName
-  // (qui peut être tronqué au dernier segment par extractSubjectName, par ex.
-  // "Exp. Orale - Récit - Voc." → "Voc." — ce qui ne matcherait rien).
+  // (qui peut Ãªtre tronquÃ© au dernier segment par extractSubjectName, par ex.
+  // "Exp. Orale - RÃ©cit - Voc." â†’ "Voc." â€” ce qui ne matcherait rien).
   const splitAndMatch = (rawName: string): string[] => {
     if (rawName.includes('&')) {
       return rawName.split('&').map((s) => s.trim()).filter(Boolean)
     }
-    // Pour les headers avec " - " ou "- " comme séparateur de matières,
-    // on splitte aussi — mais en excluant les cas où "-" est dans un mot
-    // composé (ex: "SOUS-TOTAL", "LECT-ECRIT"). On ne split que si le "-"
-    // est entouré d'espaces OU si "- " est en préfixe d'un mot.
+    // Pour les headers avec " - " ou "- " comme sÃ©parateur de matiÃ¨res,
+    // on splitte aussi â€” mais en excluant les cas oÃ¹ "-" est dans un mot
+    // composÃ© (ex: "SOUS-TOTAL", "LECT-ECRIT"). On ne split que si le "-"
+    // est entourÃ© d'espaces OU si "- " est en prÃ©fixe d'un mot.
     if (rawName.includes(' - ')) {
       return rawName.split(' - ').map((s) => s.trim()).filter(Boolean)
     }
@@ -501,7 +501,7 @@ async function matchSubjectsToDb(
   const matches: { id: string; name: string; title: string | null; subtitle: string | null }[] = []
   const seenIds = new Set<string>()
 
-  /** Ajoute toutes les matières matchées (sans doublons par id). */
+  /** Ajoute toutes les matiÃ¨res matchÃ©es (sans doublons par id). */
   const addMatches = (matched: { id: string; name: string; title: string | null; subtitle: string | null }[]) => {
     for (const m of matched) {
       if (!seenIds.has(m.id)) { matches.push(m); seenIds.add(m.id) }
@@ -521,7 +521,7 @@ async function matchSubjectsToDb(
     addMatches(matchAll(rawHeader))
   }
 
-  // Fallback : si toujours rien, essayer via les segments hiérarchiques "-"
+  // Fallback : si toujours rien, essayer via les segments hiÃ©rarchiques "-"
   // (ex: "DOMAINE DES LANGUES-LANGUES CONGOLAISES-Expression 0rale")
   if (matches.length === 0 && rawHeader.includes('-')) {
     const segments = rawHeader.split('-').map((s) => s.trim()).filter(Boolean)
@@ -554,11 +554,11 @@ function toNum(v: unknown): number | null {
 // ---- API publique ----
 
 /**
- * Trouve le BulletinTemplate correspondant à l'élève (basé sur sa classe).
- * Renvoie null si aucun template n'est trouvé pour le niveau de l'élève.
+ * Trouve le BulletinTemplate correspondant Ã  l'Ã©lÃ¨ve (basÃ© sur sa classe).
+ * Renvoie null si aucun template n'est trouvÃ© pour le niveau de l'Ã©lÃ¨ve.
  *
  * Note : BulletinTemplate n'a pas de relation directe avec MediaFile
- * (seulement mediaFileId). Le MediaFile doit être chargé séparément.
+ * (seulement mediaFileId). Le MediaFile doit Ãªtre chargÃ© sÃ©parÃ©ment.
  */
 export async function findTemplateForStudent(studentId: string) {
   const student = await db.student.findUnique({
@@ -576,7 +576,7 @@ export async function findTemplateForStudent(studentId: string) {
     where: { institutionId, level },
   })
   if (!template?.mediaFileId) return null
-  // Charger le MediaFile séparément (pas de relation directe dans le schéma)
+  // Charger le MediaFile sÃ©parÃ©ment (pas de relation directe dans le schÃ©ma)
   const mediaFile = await db.mediaFile.findUnique({
     where: { id: template.mediaFileId },
   })
@@ -586,7 +586,7 @@ export async function findTemplateForStudent(studentId: string) {
 
 /**
  * Remplit les pourcentages pour chaque colonne quand selection=all.
- * ⚠ IMPORTANT : On calcule les pourcentages depuis les notes DB de l'élève,
+ * âš  IMPORTANT : On calcule les pourcentages depuis les notes DB de l'Ã©lÃ¨ve,
  * PAS depuis les cellules du BULLETIN (qui peuvent contenir les valeurs
  * du template au lieu des vraies notes).
  */
@@ -598,16 +598,16 @@ async function fillPourcentagePerColumn(
   schoolYear: string,
   db: typeof import('@/lib/db').db,
 ): Promise<void> {
-  // ⚠ IMPORTANT : On calcule les pourcentages depuis les CELLULES du BULLETIN
-  // (TOTAUX / MAXIMA) au lieu de la DB. Les valeurs du template peuvent différer
-  // des valeurs DB (ex: 3ème a maxTJ=5 pour Orth. Rédaction, mais DB a maxTJ=10).
+  // âš  IMPORTANT : On calcule les pourcentages depuis les CELLULES du BULLETIN
+  // (TOTAUX / MAXIMA) au lieu de la DB. Les valeurs du template peuvent diffÃ©rer
+  // des valeurs DB (ex: 3Ã¨me a maxTJ=5 pour Orth. RÃ©daction, mais DB a maxTJ=10).
   //
-  // ⚠ CRITIQUE — Pourcentage = TOTAUX[grade_col] / MAXIMA[MAX_col] × 100
-  //   où MAX_col est la colonne MAX correspondant au TYPE de la grade_col :
-  //     - Périodes (C, D, I, J, O, P) → MAXIMA[B] (MAX per)
-  //     - Examens  (F, L, R)          → MAXIMA[E/K/Q] (MAX EX du trimestre)
-  //     - Trims    (H, N, T)          → MAXIMA[G/M/S] (MAX TRIM du trimestre)
-  //     - Annuel   (V)                → MAXIMA[U] (MAX ANNUEL)
+  // âš  CRITIQUE â€” Pourcentage = TOTAUX[grade_col] / MAXIMA[MAX_col] Ã— 100
+  //   oÃ¹ MAX_col est la colonne MAX correspondant au TYPE de la grade_col :
+  //     - PÃ©riodes (C, D, I, J, O, P) â†’ MAXIMA[B] (MAX per)
+  //     - Examens  (F, L, R)          â†’ MAXIMA[E/K/Q] (MAX EX du trimestre)
+  //     - Trims    (H, N, T)          â†’ MAXIMA[G/M/S] (MAX TRIM du trimestre)
+  //     - Annuel   (V)                â†’ MAXIMA[U] (MAX ANNUEL)
   //   On ne divise JAMAIS par MAXIMA[grade_col] (qui contient la SOMME des notes,
   //   pas le MAX). Cela correspond aux formules du template :
   //     C53/B52, D53/B52, F53/E52, H53/G52, I53/B52, ..., V53/U52
@@ -634,7 +634,7 @@ async function fillPourcentagePerColumn(
     return
   }
 
-  // Helper : lire une valeur numérique depuis une cellule
+  // Helper : lire une valeur numÃ©rique depuis une cellule
   const readNum = (rowNum: number, col: number): number => {
     const v = bulletinWs.getRow(rowNum).getCell(col).value
     if (v === null || v === undefined) return 0
@@ -647,25 +647,25 @@ async function fillPourcentagePerColumn(
     return isNaN(n) ? 0 : n
   }
 
-  // ⚠ Map : chaque grade_col → la MAX_col correspondante (à diviser)
-  // Périodes : toutes divisent par B (2) — MAX per
-  // Examens  : F→E(5), L→K(11), R→Q(17)
-  // Trims    : H→G(7), N→M(13), T→S(19)
-  // Annuel   : V→U(21)
+  // âš  Map : chaque grade_col â†’ la MAX_col correspondante (Ã  diviser)
+  // PÃ©riodes : toutes divisent par B (2) â€” MAX per
+  // Examens  : Fâ†’E(5), Lâ†’K(11), Râ†’Q(17)
+  // Trims    : Hâ†’G(7), Nâ†’M(13), Tâ†’S(19)
+  // Annuel   : Vâ†’U(21)
   const gradeColToMaxCol: { [gradeCol: number]: number } = {
-    3: 2,   // C → B
-    4: 2,   // D → B
-    9: 2,   // I → B
-    10: 2,  // J → B
-    15: 2,  // O → B
-    16: 2,  // P → B
-    6: 5,   // F → E
-    12: 11, // L → K
-    18: 17, // R → Q
-    8: 7,   // H → G
-    14: 13, // N → M
-    20: 19, // T → S
-    22: 21, // V → U
+    3: 2,   // C â†’ B
+    4: 2,   // D â†’ B
+    9: 2,   // I â†’ B
+    10: 2,  // J â†’ B
+    15: 2,  // O â†’ B
+    16: 2,  // P â†’ B
+    6: 5,   // F â†’ E
+    12: 11, // L â†’ K
+    18: 17, // R â†’ Q
+    8: 7,   // H â†’ G
+    14: 13, // N â†’ M
+    20: 19, // T â†’ S
+    22: 21, // V â†’ U
   }
 
   for (const colStr of Object.keys(gradeColToMaxCol)) {
@@ -691,8 +691,8 @@ async function fillPourcentagePerColumn(
 
 /**
  * Remplit les rangs pour chaque colonne quand selection=all.
- * Pour chaque colonne (C=1èP, D=2èP, F=EX T1, H=TRIM T1, etc.),
- * calcule le rang de l'élève parmi ses camarades basé sur les notes
+ * Pour chaque colonne (C=1Ã¨P, D=2Ã¨P, F=EX T1, H=TRIM T1, etc.),
+ * calcule le rang de l'Ã©lÃ¨ve parmi ses camarades basÃ© sur les notes
  * de cette colonne.
  */
 async function fillRankPerColumn(
@@ -725,8 +725,8 @@ async function fillRankPerColumn(
       for (const m of classmates) {
         let total = 0
         if (cm.type === '__trim__') {
-          // Trim = somme des 3 colonnes (périodes + examen) du trimestre
-          // ⚠ Utiliser findMany + sum (pas findFirst) pour correspondre au classement
+          // Trim = somme des 3 colonnes (pÃ©riodes + examen) du trimestre
+          // âš  Utiliser findMany + sum (pas findFirst) pour correspondre au classement
           const periodCols = cm.trimester === '1er' ? [3, 4, 6] : cm.trimester === '2eme' ? [9, 10, 12] : [15, 16, 18]
           for (const pc of periodCols) {
             const entry = gradeColMap.find(e => e.col === pc)
@@ -746,7 +746,7 @@ async function fillRankPerColumn(
           })
           total = grades.reduce((s, g) => s + g.value, 0)
         } else {
-          // Une seule période/examen — ⚠ Utiliser findMany + sum (pas findFirst)
+          // Une seule pÃ©riode/examen â€” âš  Utiliser findMany + sum (pas findFirst)
           // pour correspondre au calcul du classement
           const grades = await db.grade.findMany({
             where: { studentId: m.id, schoolYear, trimester: cm.trimester, type: cm.type },
@@ -760,9 +760,9 @@ async function fillRankPerColumn(
       const colRank = totals.findIndex(t => t.studentId === student.id) + 1
       if (colRank > 0) {
         const cell = bulletinWs.getRow(rankRowNum).getCell(cm.col)
-        cell.value = `${colRank}${colRank === 1 ? 'er' : 'ème'}`
-        // ⚠ Réduire la police pour que le rang tienne dans la cellule
-        // (les cellules sont étroites, "1er"/"2ème" doit tenir)
+        cell.value = `${colRank}${colRank === 1 ? 'er' : 'Ã¨me'}`
+        // âš  RÃ©duire la police pour que le rang tienne dans la cellule
+        // (les cellules sont Ã©troites, "1er"/"2Ã¨me" doit tenir)
         cell.font = { size: 7, bold: true }
         cell.alignment = { horizontal: 'center', vertical: 'middle' }
       }
@@ -773,27 +773,27 @@ async function fillRankPerColumn(
 }
 
 /**
- * Remplit DIRECTEMENT la feuille BULLETIN avec les notes de l'élève.
+ * Remplit DIRECTEMENT la feuille BULLETIN avec les notes de l'Ã©lÃ¨ve.
  *
- * On parcourt chaque ligne du BULLETIN à partir de la row 11 (après les
+ * On parcourt chaque ligne du BULLETIN Ã  partir de la row 11 (aprÃ¨s les
  * headers en rows 8-10). Pour chaque ligne :
- *   - Si col A contient un nom de matière → on remplit les notes
- *   - Si col A = "Sous-Total" → on calcule la somme des lignes au-dessus
- *   - Si col A = "MAXIMA" ou similaire → on calcule le total général
+ *   - Si col A contient un nom de matiÃ¨re â†’ on remplit les notes
+ *   - Si col A = "Sous-Total" â†’ on calcule la somme des lignes au-dessus
+ *   - Si col A = "MAXIMA" ou similaire â†’ on calcule le total gÃ©nÃ©ral
  *
  * Colonnes du BULLETIN (layout standard) :
- *   A = matière | B = MAX per | C = 1èP | D = 2èP | E = MAX EX | F = PTS OBT EX
- *   G = MAX TRIM | H = PTS OBT TRIM | I = 3èP | J = 4èP | K = MAX EX | L = PTS OBT EX
- *   M = MAX TRIM | N = PTS OBT TRIM | O = 5èP | P = 6èP | Q = MAX EX | R = PTS OBT EX
+ *   A = matiÃ¨re | B = MAX per | C = 1Ã¨P | D = 2Ã¨P | E = MAX EX | F = PTS OBT EX
+ *   G = MAX TRIM | H = PTS OBT TRIM | I = 3Ã¨P | J = 4Ã¨P | K = MAX EX | L = PTS OBT EX
+ *   M = MAX TRIM | N = PTS OBT TRIM | O = 5Ã¨P | P = 6Ã¨P | Q = MAX EX | R = PTS OBT EX
  *   S = MAX TRIM | T = PTS OBT TRIM | U = MAX ANNUEL | V = PTS OBT ANNUEL
  *
- * La sélection détermine quelles colonnes sont remplies :
- *   "all" → toutes les colonnes
- *   "1er" → T1 seulement (C, D, F, H)
- *   "2eme" → T2 seulement (I, J, L, N)
- *   "3eme" → T3 seulement (O, P, R, T)
- *   "p1".."p6" → une seule période
- *   "examen" → examens seulement
+ * La sÃ©lection dÃ©termine quelles colonnes sont remplies :
+ *   "all" â†’ toutes les colonnes
+ *   "1er" â†’ T1 seulement (C, D, F, H)
+ *   "2eme" â†’ T2 seulement (I, J, L, N)
+ *   "3eme" â†’ T3 seulement (O, P, R, T)
+ *   "p1".."p6" â†’ une seule pÃ©riode
+ *   "examen" â†’ examens seulement
  */
 async function fillBulletinSheetDirectly(
   bulletinWs: ExcelJS.Worksheet,
@@ -808,40 +808,40 @@ async function fillBulletinSheetDirectly(
 ): Promise<void> {
   console.log(`[BULLETIN_FILL] Starting direct fill, selection: ${selection}, level: ${level}`)
 
-  // Mapping des types DB → colonnes BULLETIN (1-based)
-  // T1: C=1èP(3), D=2èP(4), F=EX(6), H=TRIM(8)
-  // T2: I=3èP(9), J=4èP(10), L=EX(12), N=TRIM(14)
-  // T3: O=5èP(15), P=6èP(16), R=EX(18), T=TRIM(20)
+  // Mapping des types DB â†’ colonnes BULLETIN (1-based)
+  // T1: C=1Ã¨P(3), D=2Ã¨P(4), F=EX(6), H=TRIM(8)
+  // T2: I=3Ã¨P(9), J=4Ã¨P(10), L=EX(12), N=TRIM(14)
+  // T3: O=5Ã¨P(15), P=6Ã¨P(16), R=EX(18), T=TRIM(20)
   // Annuel: V=PTS(22)
   const gradeColMap: { type: string; trimester: string; col: number; isExam: boolean }[] = [
-    { type: '1ère période', trimester: '1er', col: 3, isExam: false },   // C
-    { type: '2ème période', trimester: '1er', col: 4, isExam: false },   // D
+    { type: '1Ã¨re pÃ©riode', trimester: '1er', col: 3, isExam: false },   // C
+    { type: '2Ã¨me pÃ©riode', trimester: '1er', col: 4, isExam: false },   // D
     { type: 'examen', trimester: '1er', col: 6, isExam: true },          // F
-    { type: '3ème période', trimester: '2eme', col: 9, isExam: false },  // I
-    { type: '4ème période', trimester: '2eme', col: 10, isExam: false }, // J
+    { type: '3Ã¨me pÃ©riode', trimester: '2eme', col: 9, isExam: false },  // I
+    { type: '4Ã¨me pÃ©riode', trimester: '2eme', col: 10, isExam: false }, // J
     { type: 'examen', trimester: '2eme', col: 12, isExam: true },        // L
-    { type: '5ème période', trimester: '3eme', col: 15, isExam: false }, // O
-    { type: '6ème période', trimester: '3eme', col: 16, isExam: false }, // P
+    { type: '5Ã¨me pÃ©riode', trimester: '3eme', col: 15, isExam: false }, // O
+    { type: '6Ã¨me pÃ©riode', trimester: '3eme', col: 16, isExam: false }, // P
     { type: 'examen', trimester: '3eme', col: 18, isExam: true },        // R
   ]
 
-  // Déterminer quelles colonnes remplir selon la sélection
+  // DÃ©terminer quelles colonnes remplir selon la sÃ©lection
   const shouldFill = (entry: { type: string; trimester: string; isExam: boolean }): boolean => {
     if (selection === 'all') return true
     if (selection === '1er' && entry.trimester === '1er') return true
     if (selection === '2eme' && entry.trimester === '2eme') return true
     if (selection === '3eme' && entry.trimester === '3eme') return true
     if (selection === 'examen' && entry.isExam) return true
-    if (selection === 'p1' && entry.type === '1ère période') return true
-    if (selection === 'p2' && entry.type === '2ème période') return true
-    if (selection === 'p3' && entry.type === '3ème période') return true
-    if (selection === 'p4' && entry.type === '4ème période') return true
-    if (selection === 'p5' && entry.type === '5ème période') return true
-    if (selection === 'p6' && entry.type === '6ème période') return true
+    if (selection === 'p1' && entry.type === '1Ã¨re pÃ©riode') return true
+    if (selection === 'p2' && entry.type === '2Ã¨me pÃ©riode') return true
+    if (selection === 'p3' && entry.type === '3Ã¨me pÃ©riode') return true
+    if (selection === 'p4' && entry.type === '4Ã¨me pÃ©riode') return true
+    if (selection === 'p5' && entry.type === '5Ã¨me pÃ©riode') return true
+    if (selection === 'p6' && entry.type === '6Ã¨me pÃ©riode') return true
     return false
   }
 
-  // Colonnes PTS OBT TRIM à calculer selon la sélection
+  // Colonnes PTS OBT TRIM Ã  calculer selon la sÃ©lection
   const trimColMap = [
     { trim: '1er', ptsCol: 8, periodCols: [3, 4], examCol: 6 },  // H = C + D + F
     { trim: '2eme', ptsCol: 14, periodCols: [9, 10], examCol: 12 }, // N = I + J + L
@@ -852,34 +852,34 @@ async function fillBulletinSheetDirectly(
     if (selection === '1er' && trim === '1er') return true
     if (selection === '2eme' && trim === '2eme') return true
     if (selection === '3eme' && trim === '3eme') return true
-    if (selection.startsWith('p') || selection === 'examen') return false // Single period/exam → no trim calc
+    if (selection.startsWith('p') || selection === 'examen') return false // Single period/exam â†’ no trim calc
     return false
   }
 
-  // Préparer le cache des matières DB pour le matching
+  // PrÃ©parer le cache des matiÃ¨res DB pour le matching
   const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').replace(/[.'',]/g, '').trim()
   const allDbSubjects = await db.subject.findMany({
     where: { OR: [{ level: 'primaire' }, { level: null }] },
     select: { id: true, name: true, title: true, subtitle: true, maxTJ: true, maxEX: true, maxTRIM: true, maxAnnuel: true },
   })
 
-  // Tracker les matières déjà utilisées (évite duplication)
+  // Tracker les matiÃ¨res dÃ©jÃ  utilisÃ©es (Ã©vite duplication)
   const usedSubjectIds = new Set<string>()
-  // Tracker les noms de matières déjà vus (évite les doublons de VLOOKUP cachés)
+  // Tracker les noms de matiÃ¨res dÃ©jÃ  vus (Ã©vite les doublons de VLOOKUP cachÃ©s)
   const seenCourseNames = new Set<string>()
-  // Stocker les valeurs calculées (H, N, T, V) pour application différée
+  // Stocker les valeurs calculÃ©es (H, N, T, V) pour application diffÃ©rÃ©e
   const cellOverrides: { rowNum: number; col: number; value: number }[] = []
-  // Stocker les sous-totaux pour recalcul après application différée
+  // Stocker les sous-totaux pour recalcul aprÃ¨s application diffÃ©rÃ©e
   const sousTotalsToRecalc: { rowNum: number; courseRows: number[] }[] = []
-  // Stocker les cours isolés (sans Sous-Total) pour le calcul MAXIMA
+  // Stocker les cours isolÃ©s (sans Sous-Total) pour le calcul MAXIMA
   const isolatedCourseRows: number[] = []
-  // Flag : la ligne précédente était un sous-titre LECT → le cours qui suit
-  // est un cours ISOLÉ (pas de Sous-Total propre)
+  // Flag : la ligne prÃ©cÃ©dente Ã©tait un sous-titre LECT â†’ le cours qui suit
+  // est un cours ISOLÃ‰ (pas de Sous-Total propre)
   let isAfterLECTSubTitle = false
 
-  // Parcourir les lignes du BULLETIN à partir de row 11
+  // Parcourir les lignes du BULLETIN Ã  partir de row 11
   let currentDomain = ''
-  let sousTotalStartRow = -1 // première ligne cours du sous-total en cours
+  let sousTotalStartRow = -1 // premiÃ¨re ligne cours du sous-total en cours
   const courseRowsForSousTotal: number[] = [] // lignes cours depuis le dernier sous-total/domaine
 
   for (let rowNum = 11; rowNum <= bulletinWs.rowCount; rowNum++) {
@@ -902,14 +902,14 @@ async function fillBulletinSheetDirectly(
       console.log(`[BULLETIN_FILL] Row ${rowNum}: colAStr="${colAStr.substring(0, 40)}", isAfterLECT=${isAfterLECTSubTitle}`)
     }
 
-    // NOTE : On NE skip PAS les lignes vides ici — la détection de
-    // continuation ci-dessous peut récupérer le nom de la matière depuis
-    // la row précédente. Le skip se fait après la détection de continuation.
+    // NOTE : On NE skip PAS les lignes vides ici â€” la dÃ©tection de
+    // continuation ci-dessous peut rÃ©cupÃ©rer le nom de la matiÃ¨re depuis
+    // la row prÃ©cÃ©dente. Le skip se fait aprÃ¨s la dÃ©tection de continuation.
 
-    // Détecter "Sous-Total"
+    // DÃ©tecter "Sous-Total"
     if (colAStr.toLowerCase().includes('sous-total') || colAStr.toLowerCase().includes('sous total')) {
-      // Stocker pour recalcul APRÈS l'application différée des H, N, T, V
-      // (sinon on lirait les anciennes valeurs de H avant qu'elles soient mises à jour)
+      // Stocker pour recalcul APRÃˆS l'application diffÃ©rÃ©e des H, N, T, V
+      // (sinon on lirait les anciennes valeurs de H avant qu'elles soient mises Ã  jour)
       if (courseRowsForSousTotal.length > 0) {
         sousTotalsToRecalc.push({ rowNum, courseRows: [...courseRowsForSousTotal] })
       }
@@ -917,9 +917,9 @@ async function fillBulletinSheetDirectly(
       continue
     }
 
-    // Détecter "MAXIMA" ou "TOTAL GENERAL"
+    // DÃ©tecter "MAXIMA" ou "TOTAL GENERAL"
     if (colAStr.toUpperCase().includes('MAXIMA') || colAStr.toUpperCase().includes('TOTAL')) {
-      // Avant le MAXIMA, vérifier s'il reste des cours sans Sous-Total
+      // Avant le MAXIMA, vÃ©rifier s'il reste des cours sans Sous-Total
       if (courseRowsForSousTotal.length > 0) {
         isolatedCourseRows.push(...courseRowsForSousTotal)
         console.log(`[BULLETIN_FILL] ${courseRowsForSousTotal.length} isolated courses before MAXIMA: rows ${courseRowsForSousTotal.join(',')}`)
@@ -945,17 +945,17 @@ async function fillBulletinSheetDirectly(
       break
     }
 
-    // Détecter les en-têtes de domaine (DOMAINE DES LANGUES, MATHEMATIQUES, etc.)
-    // ⚠ IMPORTANT : Ne PAS clear courseRowsForSousTotal sur les sous-domaines
+    // DÃ©tecter les en-tÃªtes de domaine (DOMAINE DES LANGUES, MATHEMATIQUES, etc.)
+    // âš  IMPORTANT : Ne PAS clear courseRowsForSousTotal sur les sous-domaines
     // (MATHEMATIQUES, SCIENCES, TECHNOLOGIE, FRANCAIS, LANGUES CONGOLAISES)
-    // car plusieurs sous-domaines peuvent partager un même Sous-Total.
+    // car plusieurs sous-domaines peuvent partager un mÃªme Sous-Total.
     // On clear SEULEMENT sur "DOMAINE" (changement de domaine principal).
-    // ⚠ CORRECTION TYPO : Le template contient "DOMIANE" (typo) au lieu de
+    // âš  CORRECTION TYPO : Le template contient "DOMIANE" (typo) au lieu de
     // "DOMAINE" pour la section "DEVELOPPEMENT PERSONNEL". On accepte les deux.
     const upperColA = colAStr.toUpperCase()
     if (upperColA.includes('DOMAINE') || upperColA.includes('DOMIANE')) {
-      // Changement de domaine principal — avant de clear, vérifier s'il reste
-      // des cours sans Sous-Total (cours isolés)
+      // Changement de domaine principal â€” avant de clear, vÃ©rifier s'il reste
+      // des cours sans Sous-Total (cours isolÃ©s)
       if (courseRowsForSousTotal.length > 0) {
         isolatedCourseRows.push(...courseRowsForSousTotal)
         console.log(`[BULLETIN_FILL] ${courseRowsForSousTotal.length} isolated courses before DOMAINE: rows ${courseRowsForSousTotal.join(',')}`)
@@ -965,12 +965,12 @@ async function fillBulletinSheetDirectly(
       continue
     }
     // Sous-domaines (FRANCAIS, LANGUES CONGOLAISES, MATHEMATIQUES, etc.)
-    // → on ne clear PAS, on continue juste
-    // ⚠ IMPORTANT : Les sous-domaines sont en MAJUSCULES dans le template
-    // (ex: "TECHNOLOGIE" à la row 30), tandis que les cours sont en casse
-    // titre (ex: "Technologie" à la row 31). On ne skip QUE si le texte
-    // original est en MAJUSCULES — sinon on traiterait "Technologie" (cours)
-    // comme un sous-domaine, et il serait ignoré.
+    // â†’ on ne clear PAS, on continue juste
+    // âš  IMPORTANT : Les sous-domaines sont en MAJUSCULES dans le template
+    // (ex: "TECHNOLOGIE" Ã  la row 30), tandis que les cours sont en casse
+    // titre (ex: "Technologie" Ã  la row 31). On ne skip QUE si le texte
+    // original est en MAJUSCULES â€” sinon on traiterait "Technologie" (cours)
+    // comme un sous-domaine, et il serait ignorÃ©.
     const isAllCapsHeader = colAStr === colAStr.toUpperCase() && /[A-Z]/.test(colAStr) && colAStr.length > 3
     const isShortHeader = colAStr.length < 20
     if (isAllCapsHeader && (upperColA === 'FRANCAIS' || upperColA === 'FRANCAIS ' ||
@@ -983,7 +983,7 @@ async function fillBulletinSheetDirectly(
       currentDomain = colAStr
       continue
     }
-    // ⚠ Aussi skip "EDUCATION ARTISTIQUE" même sans all-caps (si le template a des variations)
+    // âš  Aussi skip "EDUCATION ARTISTIQUE" mÃªme sans all-caps (si le template a des variations)
     if (upperColA.includes('EDUCATION ARTIST') && !upperColA.includes('DRAMATIQUE') && !upperColA.includes('PLASTIQUE')) {
       currentDomain = colAStr
       continue
@@ -995,13 +995,13 @@ async function fillBulletinSheetDirectly(
       continue
     }
 
-    // ⚠ "LECT. - ECRITURE..." est un SOUS-TITRE (comme "FRANCAIS"), pas un
-    // cours. Les données du cours sont sur la ligne EN-DESSOUS (Row 21).
-    // Ce cours n'a pas de Sous-Total propre — il doit être traité comme
-    // un cours ISOLÉ pour le calcul du MAXIMA GENERAUX.
-    // ⚠ MAIS : dans le template 3ème, "LECT-ECRIT EN LANGUES CONGOLAISES" est
-    // un VRAI cours (B=30, numérique). On ne le traite comme sous-titre QUE
-    // si la colonne B n'est PAS numérique (texte ou vide = sous-titre).
+    // âš  "LECT. - ECRITURE..." est un SOUS-TITRE (comme "FRANCAIS"), pas un
+    // cours. Les donnÃ©es du cours sont sur la ligne EN-DESSOUS (Row 21).
+    // Ce cours n'a pas de Sous-Total propre â€” il doit Ãªtre traitÃ© comme
+    // un cours ISOLÃ‰ pour le calcul du MAXIMA GENERAUX.
+    // âš  MAIS : dans le template 3Ã¨me, "LECT-ECRIT EN LANGUES CONGOLAISES" est
+    // un VRAI cours (B=30, numÃ©rique). On ne le traite comme sous-titre QUE
+    // si la colonne B n'est PAS numÃ©rique (texte ou vide = sous-titre).
     const bValForLECT = row.getCell(2).value
     let bIsNumeric = false
     if (bValForLECT !== null && bValForLECT !== undefined) {
@@ -1015,12 +1015,12 @@ async function fillBulletinSheetDirectly(
       continue
     }
 
-    // ⚠ Si col A est vide, vérifier si la ligne précédente était un sous-titre
+    // âš  Si col A est vide, vÃ©rifier si la ligne prÃ©cÃ©dente Ã©tait un sous-titre
     // (comme "LECT. - ECRITURE EN LANGUES CONGOLAISES"). Si oui, cette ligne
-    // contient les données du cours — on utilise le nom de la ligne précédente.
+    // contient les donnÃ©es du cours â€” on utilise le nom de la ligne prÃ©cÃ©dente.
     if (!colAStr) {
-      // Si on était après un sous-titre LECT, utiliser directement "LECT..."
-      // comme nom de matière (sans vérifier la row précédente)
+      // Si on Ã©tait aprÃ¨s un sous-titre LECT, utiliser directement "LECT..."
+      // comme nom de matiÃ¨re (sans vÃ©rifier la row prÃ©cÃ©dente)
       if (isAfterLECTSubTitle) {
         colAStr = 'LECT. - ECRITURE EN LANGUES CONGOLAISES'
       } else {
@@ -1047,15 +1047,15 @@ async function fillBulletinSheetDirectly(
       }
     }
 
-    // C'est une ligne de matière (course row)
+    // C'est une ligne de matiÃ¨re (course row)
     const normColA = normalize(colAStr)
-    // ⚠ Skip si le nom de matière + subtitle a déjà été traité (doublon).
-    // On utilise normColA + currentSubtitle comme clé pour permettre
+    // âš  Skip si le nom de matiÃ¨re + subtitle a dÃ©jÃ  Ã©tÃ© traitÃ© (doublon).
+    // On utilise normColA + currentSubtitle comme clÃ© pour permettre
     // "Exp. Orale et Vocab." sous LANGUES CONGOLAISES ET sous FRANCAIS
-    // (ces deux cours ont le même nom mais sont des matières différentes).
+    // (ces deux cours ont le mÃªme nom mais sont des matiÃ¨res diffÃ©rentes).
     const dedupKey = normColA + '|' + (currentDomain || '')
     if (seenCourseNames.has(dedupKey)) {
-      // ⚠ VIDER les colonnes B-V de cette ligne en doublon
+      // âš  VIDER les colonnes B-V de cette ligne en doublon
       for (let c = 2; c <= 22; c++) {
         row.getCell(c).value = null
       }
@@ -1063,16 +1063,16 @@ async function fillBulletinSheetDirectly(
       continue
     }
     seenCourseNames.add(dedupKey)
-    // Essayer de matcher avec une matière DB
-    // ⚠ IMPORTANT : L'ordre des fallbacks est crucial pour éviter qu'une matière
-    // non-matchée (ex: "Ed. phys. & sportive") vole la place d'une autre (ex: "Religion").
+    // Essayer de matcher avec une matiÃ¨re DB
+    // âš  IMPORTANT : L'ordre des fallbacks est crucial pour Ã©viter qu'une matiÃ¨re
+    // non-matchÃ©e (ex: "Ed. phys. & sportive") vole la place d'une autre (ex: "Religion").
     // Ordre:
     //   1. Match exact par nom + notes + maxTJ non-null
     //   2. Match exact par nom + notes (sans condition maxTJ)
-    //   3. Match exact par nom SANS notes (garantit que "Religion" → "Religion")
+    //   3. Match exact par nom SANS notes (garantit que "Religion" â†’ "Religion")
     //   4. Fuzzy match + notes + maxTJ non-null
     //   5. Fuzzy match + notes
-    //   6. Dernier fallback: première matière avec notes non utilisée
+    //   6. Dernier fallback: premiÃ¨re matiÃ¨re avec notes non utilisÃ©e
     let bestSubj = allDbSubjects.find(s => {
       const ns = normalize(s.name)
       return !usedSubjectIds.has(s.id) && ns === normColA && gradesBySubject.has(s.id) && s.maxTJ !== null && s.maxTJ !== undefined
@@ -1085,9 +1085,9 @@ async function fillBulletinSheetDirectly(
       })
     }
     if (!bestSubj) {
-      // ⚠ Third try : exact match par nom SANS exiger de notes.
-      // Ceci garantit que "Religion" → "Religion" même si les notes ne sont pas
-      // liées à ce subjectId précis. Empêche "Ed. phys." de voler "Religion".
+      // âš  Third try : exact match par nom SANS exiger de notes.
+      // Ceci garantit que "Religion" â†’ "Religion" mÃªme si les notes ne sont pas
+      // liÃ©es Ã  ce subjectId prÃ©cis. EmpÃªche "Ed. phys." de voler "Religion".
       bestSubj = allDbSubjects.find(s => {
         const ns = normalize(s.name)
         return !usedSubjectIds.has(s.id) && ns === normColA && s.maxTJ !== null && s.maxTJ !== undefined
@@ -1101,7 +1101,7 @@ async function fillBulletinSheetDirectly(
       })
     }
     if (!bestSubj) {
-      // Fuzzy match : préfixe ou inclusion — préférer maxTJ non-null
+      // Fuzzy match : prÃ©fixe ou inclusion â€” prÃ©fÃ©rer maxTJ non-null
       bestSubj = allDbSubjects.find(s => {
         const ns = normalize(s.name)
         return !usedSubjectIds.has(s.id) && ns.length > 3 && (normColA.includes(ns) || ns.includes(normColA)) && gradesBySubject.has(s.id) && s.maxTJ !== null && s.maxTJ !== undefined
@@ -1114,21 +1114,21 @@ async function fillBulletinSheetDirectly(
         return !usedSubjectIds.has(s.id) && ns.length > 3 && (normColA.includes(ns) || ns.includes(normColA)) && gradesBySubject.has(s.id)
       })
     }
-    // ⚠ SUPPRIMÉ : le "dernier fallback" (any subject with grades) causait des
-    // matchs incorrects. Ex: "Art plastique" (sans notes) matchait à "Art dramatique"
-    // (avec notes), puis "Art dramatique" matchait à "Religion", laissant Religion
-    // sans match → notes de Religion absentes du bulletin.
-    // Maintenant, si aucune matière avec un nom similaire n'est trouvée, la ligne
-    // reste sans match mais est quand même ajoutée au sous-total pour le maxTJ.
+    // âš  SUPPRIMÃ‰ : le "dernier fallback" (any subject with grades) causait des
+    // matchs incorrects. Ex: "Art plastique" (sans notes) matchait Ã  "Art dramatique"
+    // (avec notes), puis "Art dramatique" matchait Ã  "Religion", laissant Religion
+    // sans match â†’ notes de Religion absentes du bulletin.
+    // Maintenant, si aucune matiÃ¨re avec un nom similaire n'est trouvÃ©e, la ligne
+    // reste sans match mais est quand mÃªme ajoutÃ©e au sous-total pour le maxTJ.
 
     if (bestSubj) {
       usedSubjectIds.add(bestSubj.id)
       const subjGrades = gradesBySubject.get(bestSubj.id)
 
-      // ⚠ CRITIQUE : Lire les valeurs MAX depuis le TEMPLATE (colonnes B, E, G, U)
+      // âš  CRITIQUE : Lire les valeurs MAX depuis le TEMPLATE (colonnes B, E, G, U)
       // au lieu de la DB. Le template contient les vraies valeurs maxTJ/maxEX/maxTRIM
-      // pour chaque cours, qui peuvent différer entre degrés (élémentaire vs moyen).
-      // Si le template a une valeur numérique, on l'utilise. Sinon, fallback DB.
+      // pour chaque cours, qui peuvent diffÃ©rer entre degrÃ©s (Ã©lÃ©mentaire vs moyen).
+      // Si le template a une valeur numÃ©rique, on l'utilise. Sinon, fallback DB.
       const readTemplateMax = (col: number): number | null => {
         const v = row.getCell(col).value
         if (v === null || v === undefined) return null
@@ -1146,16 +1146,16 @@ async function fillBulletinSheetDirectly(
       const templateMaxTRIM = readTemplateMax(7)  // G = MAX TRIM T1
       const templateMaxAnnuel = readTemplateMax(21) // U = MAX ANNUEL
 
-      // Utiliser le template en priorité, fallback DB
+      // Utiliser le template en prioritÃ©, fallback DB
       const maxTJ = templateMaxTJ ?? bestSubj.maxTJ ?? 20
       const maxEX = templateMaxEX ?? bestSubj.maxEX ?? 40
       const maxTRIM = templateMaxTRIM ?? bestSubj.maxTRIM ?? (maxTJ * 2 + maxEX)
       const maxAnnuel = templateMaxAnnuel ?? bestSubj.maxAnnuel ?? (maxTRIM * 3)
 
-      // Remplir les colonnes MAX selon la sélection
-      // B (MAX per) = toujours (c'est le max par période)
+      // Remplir les colonnes MAX selon la sÃ©lection
+      // B (MAX per) = toujours (c'est le max par pÃ©riode)
       row.getCell(2).value = maxTJ
-      // T1 MAX (E, G) — seulement si T1 est sélectionné
+      // T1 MAX (E, G) â€” seulement si T1 est sÃ©lectionnÃ©
       if (selection === 'all' || selection === '1er' || selection.startsWith('p1') || selection.startsWith('p2') || (selection === 'examen' && true)) {
         row.getCell(5).value = maxEX    // E = MAX EX T1
         row.getCell(7).value = maxTRIM  // G = MAX TRIM T1
@@ -1179,19 +1179,19 @@ async function fillBulletinSheetDirectly(
         row.getCell(17).value = null
         row.getCell(19).value = null
       }
-      // U (MAX ANNUEL) — seulement si all
+      // U (MAX ANNUEL) â€” seulement si all
       if (selection === 'all') {
         row.getCell(21).value = maxAnnuel
       } else {
         row.getCell(21).value = null
       }
 
-      // Remplir les notes selon la sélection
+      // Remplir les notes selon la sÃ©lection
       const trimValues: { [key: string]: number } = { '1er': 0, '2eme': 0, '3eme': 0 }
       for (const entry of gradeColMap) {
         const key = `${entry.trimester}|${entry.type}`.normalize('NFC').trim()
         if (shouldFill(entry)) {
-          // Remplir la cellule sélectionnée
+          // Remplir la cellule sÃ©lectionnÃ©e
           const cellValues = subjGrades?.get(key)
           if (cellValues && cellValues.length > 0) {
             const val = cellValues[cellValues.length - 1]
@@ -1199,16 +1199,16 @@ async function fillBulletinSheetDirectly(
             trimValues[entry.trimester] += val
           }
         } else {
-          // ⚠ VIDER la cellule non-sélectionnée (sinon elle garde la
+          // âš  VIDER la cellule non-sÃ©lectionnÃ©e (sinon elle garde la
           // valeur du template original)
           row.getCell(entry.col).value = null
         }
       }
 
-      // Calculer PTS OBT TRIM (H, N, T) selon la sélection
-      // ⚠ IMPORTANT : On utilise trimValues (déjà calculé ci-dessus).
-      // On stocke les valeurs dans cellOverrides pour les appliquer après
-      // avoir nettoyé les sharedFormula (qui empêchent la modification
+      // Calculer PTS OBT TRIM (H, N, T) selon la sÃ©lection
+      // âš  IMPORTANT : On utilise trimValues (dÃ©jÃ  calculÃ© ci-dessus).
+      // On stocke les valeurs dans cellOverrides pour les appliquer aprÃ¨s
+      // avoir nettoyÃ© les sharedFormula (qui empÃªchent la modification
       // directe des cellules).
       let totalAnnuel = 0
       const ptsColMap: { [key: string]: number } = { '1er': 8, '2eme': 14, '3eme': 20 }
@@ -1219,7 +1219,7 @@ async function fillBulletinSheetDirectly(
           cellOverrides.push({ rowNum, col, value: trimSum })
           totalAnnuel += trimSum
         } else {
-          // Vider le PTS OBT TRIM non-sélectionné
+          // Vider le PTS OBT TRIM non-sÃ©lectionnÃ©
           row.getCell(ptsColMap[tc.trim]).value = null
         }
       }
@@ -1234,13 +1234,13 @@ async function fillBulletinSheetDirectly(
       } else if (selection === '3eme') {
         cellOverrides.push({ rowNum, col: 22, value: trimValues['3eme'] })
       } else {
-        // Sélection d'une seule période ou examen → vider V
+        // SÃ©lection d'une seule pÃ©riode ou examen â†’ vider V
         row.getCell(22).value = null
       }
 
       row.commit()
-      // Si ce cours vient après un sous-titre LECT, c'est un cours isolé
-      // (pas de Sous-Total propre) → ajouter à isolatedCourseRows
+      // Si ce cours vient aprÃ¨s un sous-titre LECT, c'est un cours isolÃ©
+      // (pas de Sous-Total propre) â†’ ajouter Ã  isolatedCourseRows
       if (isAfterLECTSubTitle) {
         isolatedCourseRows.push(rowNum)
         isAfterLECTSubTitle = false
@@ -1248,29 +1248,29 @@ async function fillBulletinSheetDirectly(
       } else {
         courseRowsForSousTotal.push(rowNum)
       }
-      console.log(`[BULLETIN_FILL] Row ${rowNum}: "${colAStr}" → matched "${bestSubj.name}"`)
+      console.log(`[BULLETIN_FILL] Row ${rowNum}: "${colAStr}" â†’ matched "${bestSubj.name}"`)
     } else {
-      // ⚠ Même si la matière n'est pas matchée dans la DB, on l'ajoute quand même
-      // au sous-total / cours isolés pour que le maxTJ (col B) soit compté dans
-      // le sous-total et le MAXIMA GENERAUX. Sans ça, le sous-total et le MAXIMA
-      // seraient incorrects (ex: Religion manquant → sous-total=20 au lieu de 30).
+      // âš  MÃªme si la matiÃ¨re n'est pas matchÃ©e dans la DB, on l'ajoute quand mÃªme
+      // au sous-total / cours isolÃ©s pour que le maxTJ (col B) soit comptÃ© dans
+      // le sous-total et le MAXIMA GENERAUX. Sans Ã§a, le sous-total et le MAXIMA
+      // seraient incorrects (ex: Religion manquant â†’ sous-total=20 au lieu de 30).
       if (isAfterLECTSubTitle) {
         isolatedCourseRows.push(rowNum)
         isAfterLECTSubTitle = false
       } else {
         courseRowsForSousTotal.push(rowNum)
       }
-      console.log(`[BULLETIN_FILL] Row ${rowNum}: "${colAStr}" → NO MATCH (added to sous-total for maxTJ)`)
+      console.log(`[BULLETIN_FILL] Row ${rowNum}: "${colAStr}" â†’ NO MATCH (added to sous-total for maxTJ)`)
     }
   }
 
-  // ⚠ CRITIQUE — Appliquer les valeurs différées (H, N, T, V) après avoir
-  // nettoyé les sharedFormula. Les cellules avec sharedFormula résistent à
-  // la modification directe — on doit d'abord remplacer TOUTES les formules
-  // par leurs valeurs, PUIS écrire nos valeurs calculées.
+  // âš  CRITIQUE â€” Appliquer les valeurs diffÃ©rÃ©es (H, N, T, V) aprÃ¨s avoir
+  // nettoyÃ© les sharedFormula. Les cellules avec sharedFormula rÃ©sistent Ã 
+  // la modification directe â€” on doit d'abord remplacer TOUTES les formules
+  // par leurs valeurs, PUIS Ã©crire nos valeurs calculÃ©es.
   console.log(`[BULLETIN_FILL] Applying ${cellOverrides.length} deferred cell values...`)
 
-  // 1. D'abord, remplacer toutes les formules par leurs valeurs cachées
+  // 1. D'abord, remplacer toutes les formules par leurs valeurs cachÃ©es
   bulletinWs.eachRow({ includeEmpty: false }, (row) => {
     row.eachCell({ includeEmpty: false }, (cell) => {
       if (cell.value !== null && cell.value !== undefined && typeof cell.value === 'object') {
@@ -1283,8 +1283,8 @@ async function fillBulletinSheetDirectly(
     })
   })
 
-  // 2. PUIS écrire nos valeurs calculées (maintenant que les sharedFormula
-  //    sont nettoyées, les cellules acceptent les nouvelles valeurs)
+  // 2. PUIS Ã©crire nos valeurs calculÃ©es (maintenant que les sharedFormula
+  //    sont nettoyÃ©es, les cellules acceptent les nouvelles valeurs)
   for (const override of cellOverrides) {
     const row = bulletinWs.getRow(override.rowNum)
     row.getCell(override.col).value = override.value
@@ -1293,20 +1293,20 @@ async function fillBulletinSheetDirectly(
 
   // 3. PUIS recalculer les sous-totaux (maintenant que les H, N, T, V des
   //    lignes cours ont leurs valeurs finales)
-  // ⚠ IMPORTANT : Si aucune ligne cours n'a de valeur NUMÉRIQUE pour une
-  //    colonne, on VIDE la cellule sous-total (null) — pas 0.
+  // âš  IMPORTANT : Si aucune ligne cours n'a de valeur NUMÃ‰RIQUE pour une
+  //    colonne, on VIDE la cellule sous-total (null) â€” pas 0.
   for (const st of sousTotalsToRecalc) {
     const row = bulletinWs.getRow(st.rowNum)
     for (let col = 2; col <= 22; col++) {
       let sum = 0
-      let hasValue = false // true si au moins une cellule a une valeur numérique
+      let hasValue = false // true si au moins une cellule a une valeur numÃ©rique
       for (const courseRowNum of st.courseRows) {
         const cell = bulletinWs.getRow(courseRowNum).getCell(col)
         const cellVal = cell.value
         let numVal = 0
         if (typeof cellVal === 'number') {
           numVal = cellVal
-          hasValue = true // Une vraie valeur numérique
+          hasValue = true // Une vraie valeur numÃ©rique
         } else if (typeof cellVal === 'string') {
           numVal = parseFloat(cellVal) || 0
           if (numVal !== 0) hasValue = true
@@ -1318,19 +1318,19 @@ async function fillBulletinSheetDirectly(
         }
         sum += numVal
       }
-      // Si au moins une valeur numérique → écrire la somme (arrondie à 2 décimales)
-      // Sinon → null (cellule vide, pas 0)
+      // Si au moins une valeur numÃ©rique â†’ Ã©crire la somme (arrondie Ã  2 dÃ©cimales)
+      // Sinon â†’ null (cellule vide, pas 0)
       row.getCell(col).value = hasValue ? Math.round(sum * 100) / 100 : null
     }
     row.commit()
     console.log(`[BULLETIN_FILL] Sous-Total row ${st.rowNum}: recalculated with ${st.courseRows.length} course rows`)
   }
 
-  // ⚠ CRITIQUE — Recalculer la ligne MAXIMA GENERAUX.
-  //   Cette ligne doit être la SOMME de toutes les lignes Sous-Total + les
+  // âš  CRITIQUE â€” Recalculer la ligne MAXIMA GENERAUX.
+  //   Cette ligne doit Ãªtre la SOMME de toutes les lignes Sous-Total + les
   //   cours qui n'ont pas de Sous-Total (comme LECT-ECRITURE).
   //   On parcourt TOUTES les lignes entre 11 et MAXIMA, et on somme les
-  //   Sous-Total + les cours isolés.
+  //   Sous-Total + les cours isolÃ©s.
   let maximaRowNum = -1
   let totauxRowNum = -1
   for (let r = 11; r <= bulletinWs.rowCount; r++) {
@@ -1345,38 +1345,38 @@ async function fillBulletinSheetDirectly(
   }
 
   if (maximaRowNum > 0) {
-    // ⚠ CRITIQUE — MAXIMA GENERAUX = somme des MAX (pas des notes réelles).
+    // âš  CRITIQUE â€” MAXIMA GENERAUX = somme des MAX (pas des notes rÃ©elles).
     //
     // Pour chaque cours, on a 4 types de MAX :
-    //   maxTJ    → max par période (1èP, 2èP, 3èP, 4èP, 5èP, 6èP)
-    //   maxEX    → max par examen (EX T1, EX T2, EX T3)
-    //   maxTRIM  → max par trimestre (PTS OBT TRIM T1, T2, T3)
-    //   maxAnnuel→ max annuel (PTS OBT ANNUEL)
+    //   maxTJ    â†’ max par pÃ©riode (1Ã¨P, 2Ã¨P, 3Ã¨P, 4Ã¨P, 5Ã¨P, 6Ã¨P)
+    //   maxEX    â†’ max par examen (EX T1, EX T2, EX T3)
+    //   maxTRIM  â†’ max par trimestre (PTS OBT TRIM T1, T2, T3)
+    //   maxAnnuelâ†’ max annuel (PTS OBT ANNUEL)
     //
     // Donc MAXIMA GENERAUX doit avoir :
-    //   - Col B (MAX per), C/D (périodes T1), I/J (périodes T2), O/P (périodes T3)
-    //     → tous égaux à SOMME des maxTJ de tous les cours
+    //   - Col B (MAX per), C/D (pÃ©riodes T1), I/J (pÃ©riodes T2), O/P (pÃ©riodes T3)
+    //     â†’ tous Ã©gaux Ã  SOMME des maxTJ de tous les cours
     //   - Col E (MAX EX T1), F (Examen T1), K/L (T2), Q/R (T3)
-    //     → tous égaux à SOMME des maxEX
+    //     â†’ tous Ã©gaux Ã  SOMME des maxEX
     //   - Col G (MAX TRIM T1), H (PTS TRIM T1), M/N (T2), S/T (T3)
-    //     → tous égaux à SOMME des maxTRIM
+    //     â†’ tous Ã©gaux Ã  SOMME des maxTRIM
     //   - Col U (MAX ANNUEL), V (PTS ANNUEL)
-    //     → tous égaux à SOMME des maxAnnuel
+    //     â†’ tous Ã©gaux Ã  SOMME des maxAnnuel
     //
     // On calcule ces 4 sommes DEPUIS LES CELLULES du BULLETIN (col B/E/G/U),
     // qui contiennent les valeurs du TEMPLATE (pas de la DB).
-    // ⚠ CRITIQUE : On ne peut PAS utiliser subj.maxTJ de la DB car les valeurs
-    // du template peuvent être différentes (ex: 3ème a maxTJ=5 pour Orth.
-    // Rédaction, mais la DB a maxTJ=10).
+    // âš  CRITIQUE : On ne peut PAS utiliser subj.maxTJ de la DB car les valeurs
+    // du template peuvent Ãªtre diffÃ©rentes (ex: 3Ã¨me a maxTJ=5 pour Orth.
+    // RÃ©daction, mais la DB a maxTJ=10).
 
-    // Collecter toutes les lignes cours (depuis sous-totaux + isolés)
+    // Collecter toutes les lignes cours (depuis sous-totaux + isolÃ©s)
     const allCourseRowsForMaxima = new Set<number>()
     for (const st of sousTotalsToRecalc) {
       for (const cr of st.courseRows) allCourseRowsForMaxima.add(cr)
     }
     for (const ir of isolatedCourseRows) allCourseRowsForMaxima.add(ir)
 
-    // Fonction pour lire une valeur numérique depuis une cellule
+    // Fonction pour lire une valeur numÃ©rique depuis une cellule
     const readCellNum = (rowNum: number, col: number): number => {
       const v = bulletinWs.getRow(rowNum).getCell(col).value
       if (v === null || v === undefined) return 0
@@ -1395,24 +1395,24 @@ async function fillBulletinSheetDirectly(
     let totalMaxAnnuel = 0
     let hasAnyMatchedSubject = allCourseRowsForMaxima.size > 0
 
-    // ⠂ Calculer MAXIMA depuis les cellules du BULLETIN
-    // ⚠ IMPORTANT : maxEX et maxTRIM sont calculés DIRECTEMENT depuis maxTJ
+    // â ‚ Calculer MAXIMA depuis les cellules du BULLETIN
+    // âš  IMPORTANT : maxEX et maxTRIM sont calculÃ©s DIRECTEMENT depuis maxTJ
     // car la relation est constante dans tous les templates :
-    //   maxEX = maxTJ × 2 (ex: maxTJ=10 → maxEX=20)
-    //   maxTRIM = maxTJ × 4 (ex: maxTJ=10 → maxTRIM=40 = 10×2 + 10×2)
-    //   maxAnnuel = maxTJ × 12 (ex: maxTJ=10 → maxAnnuel=120 = 40×3)
-    // Cela évite les problèmes de lecture des colonnes E/G/K/M/Q/S qui peuvent
-    // être NULL selon la sélection de période.
+    //   maxEX = maxTJ Ã— 2 (ex: maxTJ=10 â†’ maxEX=20)
+    //   maxTRIM = maxTJ Ã— 4 (ex: maxTJ=10 â†’ maxTRIM=40 = 10Ã—2 + 10Ã—2)
+    //   maxAnnuel = maxTJ Ã— 12 (ex: maxTJ=10 â†’ maxAnnuel=120 = 40Ã—3)
+    // Cela Ã©vite les problÃ¨mes de lecture des colonnes E/G/K/M/Q/S qui peuvent
+    // Ãªtre NULL selon la sÃ©lection de pÃ©riode.
     for (const rowNum of allCourseRowsForMaxima) {
-      const maxTJ = readCellNum(rowNum, 2)   // B = maxTJ (toujours présent)
+      const maxTJ = readCellNum(rowNum, 2)   // B = maxTJ (toujours prÃ©sent)
       totalMaxTJ += maxTJ
-      totalMaxEX += maxTJ * 2               // maxEX = maxTJ × 2
-      totalMaxTRIM += maxTJ * 4             // maxTRIM = maxTJ × 4
-      totalMaxAnnuel += maxTJ * 12          // maxAnnuel = maxTJ × 12
+      totalMaxEX += maxTJ * 2               // maxEX = maxTJ Ã— 2
+      totalMaxTRIM += maxTJ * 4             // maxTRIM = maxTJ Ã— 4
+      totalMaxAnnuel += maxTJ * 12          // maxAnnuel = maxTJ Ã— 12
     }
     console.log(`[BULLETIN_FILL] MAXIMA from cells: maxTJ=${totalMaxTJ}, maxEX=${totalMaxEX}, maxTRIM=${totalMaxTRIM}, maxAnnuel=${totalMaxAnnuel} (from ${allCourseRowsForMaxima.size} course rows)`)
 
-    // Si aucun sujet matché, fallback : sommer depuis les sous-totaux + isolés
+    // Si aucun sujet matchÃ©, fallback : sommer depuis les sous-totaux + isolÃ©s
     if (!hasAnyMatchedSubject) {
       const rowsToSum = [...sousTotalsToRecalc.map(st => st.rowNum), ...isolatedCourseRows]
       for (const rowNum of rowsToSum) {
@@ -1433,8 +1433,8 @@ async function fillBulletinSheetDirectly(
 
     const maximaRow = bulletinWs.getRow(maximaRowNum)
 
-    // Map : chaque colonne → quelle somme MAX utiliser
-    // Périodes (max = maxTJ) : B, C, D, I, J, O, P
+    // Map : chaque colonne â†’ quelle somme MAX utiliser
+    // PÃ©riodes (max = maxTJ) : B, C, D, I, J, O, P
     // Examens (max = maxEX)  : E, F, K, L, Q, R
     // Trimestres (max = maxTRIM): G, H, M, N, S, T
     // Annuel (max = maxAnnuel): U, V
@@ -1450,24 +1450,24 @@ async function fillBulletinSheetDirectly(
       const val = colToMax[col]
       const cell = maximaRow.getCell(col)
       cell.value = val > 0 ? val : null
-      // ⚠ Réduire la police pour MAXIMA (les valeurs sont grandes)
+      // âš  RÃ©duire la police pour MAXIMA (les valeurs sont grandes)
       cell.font = { size: 7, bold: true }
       cell.alignment = { horizontal: 'center', vertical: 'middle' }
     }
     maximaRow.commit()
-    console.log(`[BULLETIN_FILL] MAXIMA GENERAUX row ${maximaRowNum}: maxTJ=${totalMaxTJ} → B,C,D,I,J,O,P; maxEX=${totalMaxEX} → E,F,K,L,Q,R; maxTRIM=${totalMaxTRIM} → G,H,M,N,S,T; maxAnnuel=${totalMaxAnnuel} → U,V`)
+    console.log(`[BULLETIN_FILL] MAXIMA GENERAUX row ${maximaRowNum}: maxTJ=${totalMaxTJ} â†’ B,C,D,I,J,O,P; maxEX=${totalMaxEX} â†’ E,F,K,L,Q,R; maxTRIM=${totalMaxTRIM} â†’ G,H,M,N,S,T; maxAnnuel=${totalMaxAnnuel} â†’ U,V`)
 
-    // ⚠ TOTAUX = somme des NOTES RÉELLES (pas des MAX).
+    // âš  TOTAUX = somme des NOTES RÃ‰ELLES (pas des MAX).
     // Pour chaque colonne de notes (C, D, F, H, I, J, L, N, O, P, R, T, V),
     // on somme les valeurs des lignes cours.
     // Les colonnes MAX (B, E, G, K, M, Q, S, U) restent vides pour TOTAUX.
     if (totauxRowNum > 0 && totauxRowNum !== maximaRowNum) {
       const totauxRow = bulletinWs.getRow(totauxRowNum)
       
-      // ⚠ TOTAUX = somme des SOUS-TOTAUX + cours isolés (pas des cours individuels)
-      // Les sous-totaux ont déjà été recalculés (ils contiennent les sommes correctes
-      // des cours de leur section). Les cours isolés (comme LECT-ECRIT) sont ajoutés
-      // directement. Cela correspond à la structure du template.
+      // âš  TOTAUX = somme des SOUS-TOTAUX + cours isolÃ©s (pas des cours individuels)
+      // Les sous-totaux ont dÃ©jÃ  Ã©tÃ© recalculÃ©s (ils contiennent les sommes correctes
+      // des cours de leur section). Les cours isolÃ©s (comme LECT-ECRIT) sont ajoutÃ©s
+      // directement. Cela correspond Ã  la structure du template.
       const rowsToSumForTotaux: number[] = []
       for (const st of sousTotalsToRecalc) {
         rowsToSumForTotaux.push(st.rowNum)  // sous-total row
@@ -1476,7 +1476,7 @@ async function fillBulletinSheetDirectly(
         rowsToSumForTotaux.push(ir)  // isolated course row
       }
       
-      // Colonnes de notes à sommer
+      // Colonnes de notes Ã  sommer
       const gradeColsToSum = [3, 4, 6, 8, 9, 10, 12, 14, 15, 16, 18, 20, 22]
       
       for (const col of gradeColsToSum) {
@@ -1494,7 +1494,7 @@ async function fillBulletinSheetDirectly(
         }
         const tCell = totauxRow.getCell(col)
         tCell.value = hasValue ? Math.round(sum * 100) / 100 : null
-        // ⚠ Réduire la police pour TOTAUX (les valeurs sont grandes)
+        // âš  RÃ©duire la police pour TOTAUX (les valeurs sont grandes)
         tCell.font = { size: 7, bold: true }
         tCell.alignment = { horizontal: 'center', vertical: 'middle' }
       }
@@ -1505,22 +1505,22 @@ async function fillBulletinSheetDirectly(
       }
       
       totauxRow.commit()
-      console.log(`[BULLETIN_FILL] TOTAUX row ${totauxRowNum}: summed ${rowsToSumForTotaux.length} rows (${sousTotalsToRecalc.length} sous-totaux + ${isolatedCourseRows.length} isolés)`)
+      console.log(`[BULLETIN_FILL] TOTAUX row ${totauxRowNum}: summed ${rowsToSumForTotaux.length} rows (${sousTotalsToRecalc.length} sous-totaux + ${isolatedCourseRows.length} isolÃ©s)`)
 
-      // ⚠ SPÉCIAL PRIMAIRE (niveaux 3-6) : TOTAUX et MAXIMA GENERAUX doivent
-      // être IDENTIQUES. Pour chaque type de colonne :
-      //   - MAX cols (B, E, G, K, M, Q, S, U) = valeurs CALCULÉES depuis les
+      // âš  SPÃ‰CIAL PRIMAIRE (niveaux 3-6) : TOTAUX et MAXIMA GENERAUX doivent
+      // Ãªtre IDENTIQUES. Pour chaque type de colonne :
+      //   - MAX cols (B, E, G, K, M, Q, S, U) = valeurs CALCULÃ‰ES depuis les
       //     maxTJ du template (totalMaxTJ, totalMaxEX, totalMaxTRIM, totalMaxAnnuel)
-      //   - NOTES cols (C, D, F, H, I, J, L, N, O, P, R, T, V) = COPIÉES de TOTAUX
-      // On ÉCRIT ces valeurs dans MAXIMA GENERAUX ET TOTAUX (les deux lignes
+      //   - NOTES cols (C, D, F, H, I, J, L, N, O, P, R, T, V) = COPIÃ‰ES de TOTAUX
+      // On Ã‰CRIT ces valeurs dans MAXIMA GENERAUX ET TOTAUX (les deux lignes
       // correspondent exactement).
       //
-      // Valeurs calculées (différentes selon le niveau) :
-      //   3ème/4ème : maxTJ=300, maxEX=600, maxTRIM=1200, maxAnnuel=3600
-      //   5ème      : maxTJ=310, maxEX=620, maxTRIM=1240, maxAnnuel=3720
-      //   6ème      : maxTJ=calculé, etc.
+      // Valeurs calculÃ©es (diffÃ©rentes selon le niveau) :
+      //   3Ã¨me/4Ã¨me : maxTJ=300, maxEX=600, maxTRIM=1200, maxAnnuel=3600
+      //   5Ã¨me      : maxTJ=310, maxEX=620, maxTRIM=1240, maxAnnuel=3720
+      //   6Ã¨me      : maxTJ=calculÃ©, etc.
       if ((level === 1 || level === 2 || level === 3 || level === 4 || level === 5 || level === 6) && maximaRowNum > 0) {
-        // Map : chaque MAX col → sa valeur calculée
+        // Map : chaque MAX col â†’ sa valeur calculÃ©e
         const fixedMaxByCol: { [col: number]: number } = {
           2: totalMaxTJ,          // B = MAX per
           5: totalMaxEX,          // E = MAX EX T1
@@ -1531,7 +1531,7 @@ async function fillBulletinSheetDirectly(
           19: totalMaxTRIM,       // S = MAX TRIM T3
           21: totalMaxAnnuel,     // U = MAX ANNUEL
         }
-        // NOTES cols à recopier de TOTAUX → MAXIMA GENERAL
+        // NOTES cols Ã  recopier de TOTAUX â†’ MAXIMA GENERAL
         const notesColsToCopy = [3, 4, 6, 8, 9, 10, 12, 14, 15, 16, 18, 20, 22]
         const maximaRowFix = bulletinWs.getRow(maximaRowNum)
         const totauxRowFix = bulletinWs.getRow(totauxRowNum)
@@ -1550,12 +1550,12 @@ async function fillBulletinSheetDirectly(
           tCell.alignment = { horizontal: 'center', vertical: 'middle' }
         }
 
-        // 2) NOTES cols = COPIÉES de TOTAUX → MAXIMA GENERAL
-        //    (récopie PTS OBT : 1èP, 2èP, EX, TRIM, ..., ANNUEL)
+        // 2) NOTES cols = COPIÃ‰ES de TOTAUX â†’ MAXIMA GENERAL
+        //    (rÃ©copie PTS OBT : 1Ã¨P, 2Ã¨P, EX, TRIM, ..., ANNUEL)
         for (const col of notesColsToCopy) {
           const srcVal = totauxRowFix.getCell(col).value
           const dstCell = maximaRowFix.getCell(col)
-          // Copier la valeur telle quelle (number, null, ou résultat de formule)
+          // Copier la valeur telle quelle (number, null, ou rÃ©sultat de formule)
           if (srcVal === null || srcVal === undefined) {
             dstCell.value = null
           } else if (typeof srcVal === 'object' && 'result' in srcVal) {
@@ -1570,23 +1570,23 @@ async function fillBulletinSheetDirectly(
 
         maximaRowFix.commit()
         totauxRowFix.commit()
-        console.log(`[BULLETIN_FILL] [3ème] MAXIMA GENERAUX = TOTAUX (identiques): MAX fixes (B=300, E/K/Q=600, G/M/S=1200, U=3600) + NOTES cols copiées depuis TOTAUX`)
+        console.log(`[BULLETIN_FILL] [3Ã¨me] MAXIMA GENERAUX = TOTAUX (identiques): MAX fixes (B=300, E/K/Q=600, G/M/S=1200, U=3600) + NOTES cols copiÃ©es depuis TOTAUX`)
       }
     }
   }
   try {
-    // ⚠ IMPORTANT : Le rang et le pourcentage sont calculés sur la PÉRIODE
-    // SÉLECTIONNÉE, pas sur toutes les notes.
+    // âš  IMPORTANT : Le rang et le pourcentage sont calculÃ©s sur la PÃ‰RIODE
+    // SÃ‰LECTIONNÃ‰E, pas sur toutes les notes.
     const gradeFilter: { trimester?: string; type?: string } = {}
     if (selection === '1er') gradeFilter.trimester = '1er'
     else if (selection === '2eme') gradeFilter.trimester = '2eme'
     else if (selection === '3eme') gradeFilter.trimester = '3eme'
-    else if (selection === 'p1') { gradeFilter.trimester = '1er'; gradeFilter.type = '1ère période' }
-    else if (selection === 'p2') { gradeFilter.trimester = '1er'; gradeFilter.type = '2ème période' }
-    else if (selection === 'p3') { gradeFilter.trimester = '2eme'; gradeFilter.type = '3ème période' }
-    else if (selection === 'p4') { gradeFilter.trimester = '2eme'; gradeFilter.type = '4ème période' }
-    else if (selection === 'p5') { gradeFilter.trimester = '3eme'; gradeFilter.type = '5ème période' }
-    else if (selection === 'p6') { gradeFilter.trimester = '3eme'; gradeFilter.type = '6ème période' }
+    else if (selection === 'p1') { gradeFilter.trimester = '1er'; gradeFilter.type = '1Ã¨re pÃ©riode' }
+    else if (selection === 'p2') { gradeFilter.trimester = '1er'; gradeFilter.type = '2Ã¨me pÃ©riode' }
+    else if (selection === 'p3') { gradeFilter.trimester = '2eme'; gradeFilter.type = '3Ã¨me pÃ©riode' }
+    else if (selection === 'p4') { gradeFilter.trimester = '2eme'; gradeFilter.type = '4Ã¨me pÃ©riode' }
+    else if (selection === 'p5') { gradeFilter.trimester = '3eme'; gradeFilter.type = '5Ã¨me pÃ©riode' }
+    else if (selection === 'p6') { gradeFilter.trimester = '3eme'; gradeFilter.type = '6Ã¨me pÃ©riode' }
     else if (selection === 'examen') { gradeFilter.type = 'examen' }
 
     const classmates = await db.student.findMany({
@@ -1607,7 +1607,7 @@ async function fillBulletinSheetDirectly(
     const studentTotal = totals.find(t => t.studentId === student.id)?.total || 0
     const rank = totals.findIndex(t => t.studentId === student.id) + 1
 
-    // Pourcentage = total élève / max possible pour la période sélectionnée
+    // Pourcentage = total Ã©lÃ¨ve / max possible pour la pÃ©riode sÃ©lectionnÃ©e
     const maxWhere: Record<string, unknown> = { studentId: student.id, schoolYear }
     if (gradeFilter.trimester) maxWhere.trimester = gradeFilter.trimester
     if (gradeFilter.type) maxWhere.type = gradeFilter.type
@@ -1618,12 +1618,12 @@ async function fillBulletinSheetDirectly(
     console.log(`[BULLETIN_FILL] Rank: ${rank}/${totals.length} | total: ${studentTotal}/${maxTotal} | ${pourcentage}% | sel: ${selection}`)
 
     // Trouver et remplir RANG et POURCENTAGE dans le BULLETIN
-    // ⚠ IMPORTANT : Le rang et le pourcentage vont dans les colonnes de NOTES
-    // (C, D, F, H, I, J, L, N, O, P, R, T, V) — PAS dans la colonne B (MAX per).
+    // âš  IMPORTANT : Le rang et le pourcentage vont dans les colonnes de NOTES
+    // (C, D, F, H, I, J, L, N, O, P, R, T, V) â€” PAS dans la colonne B (MAX per).
     // La colonne B reste vide pour les lignes POURCETAGE et PLACE.
-    // ⚠ Pour TOUTES les sélections (all, 1er, 2eme, p1, etc.), on calcule
+    // âš  Pour TOUTES les sÃ©lections (all, 1er, 2eme, p1, etc.), on calcule
     // le rang/pourcentage pour chaque colonne via fillRankPerColumn /
-    // fillPourcentagePerColumn, puis on vide les colonnes non-sélectionnées.
+    // fillPourcentagePerColumn, puis on vide les colonnes non-sÃ©lectionnÃ©es.
     for (let rowNum = 1; rowNum <= bulletinWs.rowCount; rowNum++) {
       const prow = bulletinWs.getRow(rowNum)
       for (let colNum = 1; colNum <= 25; colNum++) {
@@ -1635,21 +1635,21 @@ async function fillBulletinSheetDirectly(
           else valStr = String(val)
         }
         if (valStr.toUpperCase().includes('RANG') || valStr.toUpperCase().includes('PLACE') || valStr.toUpperCase().includes('RANK')) {
-          // ⚠ NE PAS mettre le rang dans la colonne B (MAX per).
+          // âš  NE PAS mettre le rang dans la colonne B (MAX per).
           // La colonne B doit rester vide pour PLACE.
           prow.getCell(colNum + 1).value = null  // Vider B
           
           // Calculer le rang pour chaque colonne de notes (C-V)
-          // fillRankPerColumn remplit C(3) à V(22) en sautant B
+          // fillRankPerColumn remplit C(3) Ã  V(22) en sautant B
           await fillRankPerColumn(bulletinWs, rowNum, colNum + 1, student, classmates, schoolYear, db, gradeColMap)
           
-          // Vider les colonnes non-sélectionnées
+          // Vider les colonnes non-sÃ©lectionnÃ©es
           for (const entry of gradeColMap) {
             if (!shouldFill(entry)) {
               prow.getCell(entry.col).value = null
             }
           }
-          // Vider les colonnes TRIM non-calculées
+          // Vider les colonnes TRIM non-calculÃ©es
           for (const tc of trimColMap) {
             if (!shouldCalcTrim(tc.trim)) {
               prow.getCell(tc.ptsCol).value = null
@@ -1659,26 +1659,26 @@ async function fillBulletinSheetDirectly(
           if (selection !== 'all') {
             prow.getCell(22).value = null
           }
-          // Vider les colonnes MAX (B déjà vidé, E, G, K, M, Q, S, U)
+          // Vider les colonnes MAX (B dÃ©jÃ  vidÃ©, E, G, K, M, Q, S, U)
           for (const c of [5, 7, 11, 13, 17, 19, 21]) {
             prow.getCell(c).value = null
           }
           console.log(`[BULLETIN_FILL] Rang at row ${rowNum}: filled per-column (B empty)`)
         }
         if (valStr.toUpperCase().includes('POURC') || valStr === '%') {
-          // ⚠ NE PAS mettre le pourcentage dans la colonne B (MAX per).
+          // âš  NE PAS mettre le pourcentage dans la colonne B (MAX per).
           prow.getCell(colNum + 1).value = null  // Vider B
           
           // Calculer le pourcentage pour chaque colonne de notes (C-V)
           await fillPourcentagePerColumn(bulletinWs, rowNum, colNum + 1, student, schoolYear, db)
           
-          // Vider les colonnes non-sélectionnées
+          // Vider les colonnes non-sÃ©lectionnÃ©es
           for (const entry of gradeColMap) {
             if (!shouldFill(entry)) {
               prow.getCell(entry.col).value = null
             }
           }
-          // Vider les colonnes TRIM non-calculées
+          // Vider les colonnes TRIM non-calculÃ©es
           for (const tc of trimColMap) {
             if (!shouldCalcTrim(tc.trim)) {
               prow.getCell(tc.ptsCol).value = null
@@ -1688,7 +1688,7 @@ async function fillBulletinSheetDirectly(
           if (selection !== 'all') {
             prow.getCell(22).value = null
           }
-          // Vider les colonnes MAX (B déjà vidé, E, G, K, M, Q, S, U)
+          // Vider les colonnes MAX (B dÃ©jÃ  vidÃ©, E, G, K, M, Q, S, U)
           for (const c of [5, 7, 11, 13, 17, 19, 21]) {
             prow.getCell(c).value = null
           }
@@ -1700,8 +1700,8 @@ async function fillBulletinSheetDirectly(
     console.warn('[BULLETIN_FILL] Rank calculation failed:', rankErr instanceof Error ? rankErr.message : rankErr)
   }
 
-  // Remplacer TOUTES les formules restantes par leurs valeurs (déjà fait
-  // dans l'étape 12e2, mais on le refait ici pour être sûr)
+  // Remplacer TOUTES les formules restantes par leurs valeurs (dÃ©jÃ  fait
+  // dans l'Ã©tape 12e2, mais on le refait ici pour Ãªtre sÃ»r)
   bulletinWs.eachRow({ includeEmpty: false }, (row) => {
     row.eachCell({ includeEmpty: false }, (cell) => {
       if (cell.value !== null && cell.value !== undefined && typeof cell.value === 'object') {
@@ -1714,16 +1714,16 @@ async function fillBulletinSheetDirectly(
     })
   })
 
-  // ⚠ CRITIQUE — Nettoyage final : vider TOUTES les colonnes non-sélectionnées
+  // âš  CRITIQUE â€” Nettoyage final : vider TOUTES les colonnes non-sÃ©lectionnÃ©es
   // dans TOUTES les lignes du BULLETIN (pas seulement les lignes cours).
-  // Sans cette étape, les lignes MAXIMA GENERAUX, POURCETAGE, PLACE,
-  // les lignes sans nom (Row 21), et les matières non-matchées gardent
-  // les anciennes valeurs du template pour les périodes non-sélectionnées.
+  // Sans cette Ã©tape, les lignes MAXIMA GENERAUX, POURCETAGE, PLACE,
+  // les lignes sans nom (Row 21), et les matiÃ¨res non-matchÃ©es gardent
+  // les anciennes valeurs du template pour les pÃ©riodes non-sÃ©lectionnÃ©es.
   //
-  // Colonnes à vider selon la sélection :
-  //   C(3)=1èP, D(4)=2èP, F(6)=EX T1, H(8)=TRIM T1
-  //   I(9)=3èP, J(10)=4èP, L(12)=EX T2, N(14)=TRIM T2
-  //   O(15)=5èP, P(16)=6èP, R(18)=EX T3, T(20)=TRIM T3
+  // Colonnes Ã  vider selon la sÃ©lection :
+  //   C(3)=1Ã¨P, D(4)=2Ã¨P, F(6)=EX T1, H(8)=TRIM T1
+  //   I(9)=3Ã¨P, J(10)=4Ã¨P, L(12)=EX T2, N(14)=TRIM T2
+  //   O(15)=5Ã¨P, P(16)=6Ã¨P, R(18)=EX T3, T(20)=TRIM T3
   //   V(22)=ANNUEL
   // Et les MAX: E(5)=MAX EX T1, G(7)=MAX TRIM T1, K(11), M(13), Q(17), S(19), U(21)
   const colsToClear = new Set<number>()
@@ -1732,13 +1732,13 @@ async function fillBulletinSheetDirectly(
       colsToClear.add(entry.col) // Vider la colonne grade
     }
   }
-  // Vider les colonnes TRIM non-calculées
+  // Vider les colonnes TRIM non-calculÃ©es
   for (const tc of trimColMap) {
     if (!shouldCalcTrim(tc.trim)) {
       colsToClear.add(tc.ptsCol) // H, N, ou T
     }
   }
-  // Vider les colonnes MAX pour les trimestres non-sélectionnés
+  // Vider les colonnes MAX pour les trimestres non-sÃ©lectionnÃ©s
   if (!(selection === 'all' || selection === '1er' || selection.startsWith('p1') || selection.startsWith('p2') || selection === 'examen')) {
     colsToClear.add(5); colsToClear.add(7) // E, G (T1 MAX)
   }
@@ -1757,19 +1757,19 @@ async function fillBulletinSheetDirectly(
     colsToClear.add(22)
   }
 
-  // ⚠ Remplir le petit tableau "RESULTAT FINAL" en dessous de SIGNATURE.
+  // âš  Remplir le petit tableau "RESULTAT FINAL" en dessous de SIGNATURE.
   // Ce tableau contient:
-  //   - Moyenne École (sur 50) = pourcentage annuel × 50 / 100
-  //   - Moyenne TENAFEP (sur 50) = 0 (pas de données TENAFEP)
-  //   - Total (sur 100) = Moyenne École + Moyenne TENAFEP
-  // Le tableau se trouve dans les lignes après SIGNATURE (rows 66-69 selon le template).
+  //   - Moyenne Ã‰cole (sur 50) = pourcentage annuel Ã— 50 / 100
+  //   - Moyenne TENAFEP (sur 50) = 0 (pas de donnÃ©es TENAFEP)
+  //   - Total (sur 100) = Moyenne Ã‰cole + Moyenne TENAFEP
+  // Le tableau se trouve dans les lignes aprÃ¨s SIGNATURE (rows 66-69 selon le template).
   let resultFinalRow = -1
   let moyEcoleRow = -1
   let moyTenafepRow = -1
   let totalRow = -1
-  // ⚠ Boucle top-down pour trouver RESULTAT en premier, puis les lignes suivantes.
-  // La boucle bottom-up précédente échouait car TOTAL (ligne 69) était rencontré
-  // avant RESULTAT (ligne 66), et la condition `moyEcoleRow > 0` était fausse.
+  // âš  Boucle top-down pour trouver RESULTAT en premier, puis les lignes suivantes.
+  // La boucle bottom-up prÃ©cÃ©dente Ã©chouait car TOTAL (ligne 69) Ã©tait rencontrÃ©
+  // avant RESULTAT (ligne 66), et la condition `moyEcoleRow > 0` Ã©tait fausse.
   for (let r = 11; r <= bulletinWs.rowCount; r++) {
     const aVal = bulletinWs.getRow(r).getCell(1).value
     let aStr = ''
@@ -1781,7 +1781,7 @@ async function fillBulletinSheetDirectly(
     if (upper.includes('RESULTAT FINAL') || upper.includes('RESULTAT')) {
       if (resultFinalRow < 0) resultFinalRow = r
     }
-    // Une fois qu'on a trouvé RESULTAT, on cherche les lignes du petit tableau
+    // Une fois qu'on a trouvÃ© RESULTAT, on cherche les lignes du petit tableau
     // qui se trouvent EN DESSOUS (MOYENNE ECOLE, MOYENNE TENAFEP, TOTAL).
     if (resultFinalRow > 0 && r > resultFinalRow) {
       if (upper.includes('MOYENNE') && upper.includes('ECOLE') && moyEcoleRow < 0) moyEcoleRow = r
@@ -1791,7 +1791,7 @@ async function fillBulletinSheetDirectly(
   }
   console.log(`[BULLETIN_FILL] Petit tableau: RESULTAT=${resultFinalRow}, MOY_ECOLE=${moyEcoleRow}, MOY_TENAFEP=${moyTenafepRow}, TOTAL=${totalRow}`)
   if (moyEcoleRow > 0) {
-    // Calculer la moyenne école = (total obtenu / max total) × 50
+    // Calculer la moyenne Ã©cole = (total obtenu / max total) Ã— 50
     let moyEcole = 0
     if (totauxRowNum > 0) {
       const vVal = bulletinWs.getRow(totauxRowNum).getCell(22).value
@@ -1807,15 +1807,15 @@ async function fillBulletinSheetDirectly(
       }
       if (maxTotal > 0) moyEcole = Math.round((totalObtenu / maxTotal) * 50 * 100) / 100
     }
-    // Moyenne École (col B-D merged) = moyEcole
+    // Moyenne Ã‰cole (col B-D merged) = moyEcole
     const moyCell = bulletinWs.getRow(moyEcoleRow).getCell(2)
     moyCell.value = moyEcole
     moyCell.font = { size: 9, bold: true }
     moyCell.alignment = { horizontal: 'center', vertical: 'middle' }
-    console.log(`[BULLETIN_FILL] Petit tableau: Moyenne École = ${moyEcole}/50 (row ${moyEcoleRow})`)
+    console.log(`[BULLETIN_FILL] Petit tableau: Moyenne Ã‰cole = ${moyEcole}/50 (row ${moyEcoleRow})`)
   }
   if (moyTenafepRow > 0) {
-    // Moyenne TENAFEP = 0 (pas de données TENAFEP pour l'instant)
+    // Moyenne TENAFEP = 0 (pas de donnÃ©es TENAFEP pour l'instant)
     const tenCell = bulletinWs.getRow(moyTenafepRow).getCell(2)
     tenCell.value = 0
     tenCell.font = { size: 9, bold: true }
@@ -1823,7 +1823,7 @@ async function fillBulletinSheetDirectly(
     console.log(`[BULLETIN_FILL] Petit tableau: Moyenne TENAFEP = 0/50 (row ${moyTenafepRow})`)
   }
   if (totalRow > 0 && moyEcoleRow > 0) {
-    // Total = Moyenne École + Moyenne TENAFEP
+    // Total = Moyenne Ã‰cole + Moyenne TENAFEP
     const moyEcoleCell = bulletinWs.getRow(moyEcoleRow).getCell(2)
     let moyEcoleVal = 0
     if (typeof moyEcoleCell.value === 'number') moyEcoleVal = moyEcoleCell.value
@@ -1836,37 +1836,37 @@ async function fillBulletinSheetDirectly(
     console.log(`[BULLETIN_FILL] Petit tableau: Total = ${total}/100 (row ${totalRow})`)
   }
 
-  // ⚠ NE PAS fusionner G{resultFinalRow}:V{totalRow}.
-  // L'utilisateur veut que G-V reste comme cellules séparées avec AUCUNE bordure,
-  // pas une cellule fusionnée. Le code de bordures dans renderBulletinFromTemplate
+  // âš  NE PAS fusionner G{resultFinalRow}:V{totalRow}.
+  // L'utilisateur veut que G-V reste comme cellules sÃ©parÃ©es avec AUCUNE bordure,
+  // pas une cellule fusionnÃ©e. Le code de bordures dans renderBulletinFromTemplate
   // appliquera cell.border = {} sur chaque cellule G-V individuellement.
   if (resultFinalRow > 0 && totalRow > 0 && resultFinalRow <= totalRow) {
     // Vider les valeurs des cellules G-V du petit tableau (mais ne pas fusionner)
     for (let r = resultFinalRow; r <= totalRow; r++) {
-      for (let c = 7; c <= 22; c++) { // G=7 à V=22
+      for (let c = 7; c <= 22; c++) { // G=7 Ã  V=22
         const cell = bulletinWs.getRow(r).getCell(c)
         if (cell.value !== null && cell.value !== undefined) cell.value = null
       }
     }
-    console.log(`[BULLETIN_FILL] Vidé G${resultFinalRow}:V${totalRow} (sans fusion, bordures gérées plus tard)`)
+    console.log(`[BULLETIN_FILL] VidÃ© G${resultFinalRow}:V${totalRow} (sans fusion, bordures gÃ©rÃ©es plus tard)`)
   }
 
-  // Track les cellules déjà définies par cellOverrides (ne pas les vider)
+  // Track les cellules dÃ©jÃ  dÃ©finies par cellOverrides (ne pas les vider)
   const overrideKeys = new Set(cellOverrides.map(o => `${o.rowNum}_${o.col}`))
 
   console.log(`[BULLETIN_FILL] Final cleanup: clearing ${colsToClear.size} columns in all rows`)
   bulletinWs.eachRow({ includeEmpty: true }, (row, rowNum) => {
     if (rowNum < 11) return // Skip headers (rows 1-10)
     for (const col of colsToClear) {
-      // Ne pas vider les cellules qui ont été explicitement définies
+      // Ne pas vider les cellules qui ont Ã©tÃ© explicitement dÃ©finies
       if (overrideKeys.has(`${rowNum}_${col}`)) continue
       const cell = row.getCell(col)
       if (cell.value !== null && cell.value !== undefined) {
         cell.value = null
       }
     }
-    // ⚠ Fix: aligner les titres de domaine à GAUCHE (col A)
-    // Les titres comme "DOMAINE DES LANGUES" s'affichaient à droite
+    // âš  Fix: aligner les titres de domaine Ã  GAUCHE (col A)
+    // Les titres comme "DOMAINE DES LANGUES" s'affichaient Ã  droite
     const aCell = row.getCell(1)
     if (aCell.value) {
       let aStr = ''
@@ -1881,20 +1881,20 @@ async function fillBulletinSheetDirectly(
     }
   })
 
-  // ⚠ Arrondir TOUTES les valeurs numériques à 2 décimales pour éviter
-  // le dépassement de caractères dans les cellules (ex: 15.700000000000001)
+  // âš  Arrondir TOUTES les valeurs numÃ©riques Ã  2 dÃ©cimales pour Ã©viter
+  // le dÃ©passement de caractÃ¨res dans les cellules (ex: 15.700000000000001)
   bulletinWs.eachRow({ includeEmpty: true }, (row, rowNum) => {
     if (rowNum < 11) return // Skip headers (rows 1-10)
     for (let col = 2; col <= 22; col++) {
       const cell = row.getCell(col)
       const v = cell.value
       if (v === null || v === undefined) continue
-      // Valeur numérique simple
+      // Valeur numÃ©rique simple
       if (typeof v === 'number') {
         cell.value = Math.round(v * 100) / 100
         continue
       }
-      // Objet avec formule et résultat
+      // Objet avec formule et rÃ©sultat
       if (typeof v === 'object' && v !== null && 'result' in v) {
         const r = (v as { result?: unknown }).result
         if (typeof r === 'number') {
@@ -1910,8 +1910,8 @@ async function fillBulletinSheetDirectly(
 }
 
 /**
- * Rend un bulletin rempli pour un élève à partir du template Excel
- * de sa promotion. Retourne le buffer xlsx modifié + métadonnées.
+ * Rend un bulletin rempli pour un Ã©lÃ¨ve Ã  partir du template Excel
+ * de sa promotion. Retourne le buffer xlsx modifiÃ© + mÃ©tadonnÃ©es.
  */
 export async function renderBulletinFromTemplate(params: {
   studentId: string
@@ -1923,7 +1923,7 @@ export async function renderBulletinFromTemplate(params: {
   const selection = params.selection || 'all'
   console.log('[BULLETIN_RENDER] starting for student', studentId, '| year', schoolYear, '| selection:', selection)
 
-  // 1. Charger l'élève + classe
+  // 1. Charger l'Ã©lÃ¨ve + classe
   const student = await db.student.findUnique({
     where: { id: studentId },
     include: {
@@ -1931,29 +1931,29 @@ export async function renderBulletinFromTemplate(params: {
       class: { select: { id: true, name: true, level: true, promotion: true, institutionId: true } },
     },
   })
-  if (!student) return { error: 'Élève introuvable', code: 'NO_STUDENT' }
-  if (!student.class) return { error: "L'élève n'a pas de classe assignée", code: 'NO_CLASS' }
+  if (!student) return { error: 'Ã‰lÃ¨ve introuvable', code: 'NO_STUDENT' }
+  if (!student.class) return { error: "L'Ã©lÃ¨ve n'a pas de classe assignÃ©e", code: 'NO_CLASS' }
 
   const institutionId = student.class.institutionId
   if (!institutionId) return { error: "La classe n'a pas d'institution", code: 'NO_CLASS' }
 
-  // 2. Détecter le niveau (1-12)
+  // 2. DÃ©tecter le niveau (1-12)
   const level = detectClassLevel(student.class.name, student.class.level)
   if (level === 0) {
     return {
-      error: `Impossible de détecter le niveau à partir du nom de classe "${student.class.name}"`,
+      error: `Impossible de dÃ©tecter le niveau Ã  partir du nom de classe "${student.class.name}"`,
       code: 'NO_LEVEL',
     }
   }
 
   // 3. Trouver le template + son MediaFile (pas de relation directe dans
-  //    le schéma Prisma, on charge en deux étapes)
+  //    le schÃ©ma Prisma, on charge en deux Ã©tapes)
   const template = await db.bulletinTemplate.findFirst({
     where: { institutionId, level },
   })
   if (!template) {
     return {
-      error: `Aucun template bulletin uploadé pour le niveau ${levelLabel(level)} (${level}). Uploadez-le dans Paramètres → Institution → Modèles de bulletins.`,
+      error: `Aucun template bulletin uploadÃ© pour le niveau ${levelLabel(level)} (${level}). Uploadez-le dans ParamÃ¨tres â†’ Institution â†’ ModÃ¨les de bulletins.`,
       code: 'NO_TEMPLATE',
     }
   }
@@ -1965,8 +1965,8 @@ export async function renderBulletinFromTemplate(params: {
     return { error: 'Le fichier Excel du template est introuvable', code: 'NO_MEDIAFILE' }
   }
 
-  // 4. Décoder le xlsx
-  //    cellFormula: true — PRÉSERVER les formules (VLOOKUP etc.) lors de la lecture.
+  // 4. DÃ©coder le xlsx
+  //    cellFormula: true â€” PRÃ‰SERVER les formules (VLOOKUP etc.) lors de la lecture.
   //    Sans cette option, SheetJS peut perdre les formules pendant le round-trip.
   const xlsxBuffer = Buffer.from(mediaFile.data, 'base64')
   const wb = XLSX.read(xlsxBuffer, { type: 'buffer', cellStyles: true, cellDates: true, cellFormula: true })
@@ -1981,23 +1981,23 @@ export async function renderBulletinFromTemplate(params: {
     return { error: `Feuille "${sheetName}" introuvable dans le template`, code: 'NO_LISTE_SHEET' }
   }
 
-  // 6. Parser les en-têtes (rows 1-2)
+  // 6. Parser les en-tÃªtes (rows 1-2)
   const data: unknown[][] = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null })
   const headerRow1 = data[0] || []
-  // row 2 = labels période/examen (pas besoin de parser en détail, on connaît le pattern)
+  // row 2 = labels pÃ©riode/examen (pas besoin de parser en dÃ©tail, on connaÃ®t le pattern)
 
-  // 7. Identifier les colonnes de matières
+  // 7. Identifier les colonnes de matiÃ¨res
   const subjectColumns = identifySubjectColumns(headerRow1)
   if (subjectColumns.length === 0) {
-    return { error: "Aucune matière détectée dans la feuille LISTE du template", code: 'NO_LISTE_SHEET' }
+    return { error: "Aucune matiÃ¨re dÃ©tectÃ©e dans la feuille LISTE du template", code: 'NO_LISTE_SHEET' }
   }
 
-  // 8. Construire un cache des matières DB pour cette institution
+  // 8. Construire un cache des matiÃ¨res DB pour cette institution
   const subjectCache = new Map<string, { id: string; name: string; title: string | null; subtitle: string | null }[]>()
 
-  // 9. Pour chaque matière du template, trouver les matières DB correspondantes
-  //    (un header composé comme "Exp. Orale & Vocabulaire" peut matcher
-  //    plusieurs matières DB — on somme leurs notes).
+  // 9. Pour chaque matiÃ¨re du template, trouver les matiÃ¨res DB correspondantes
+  //    (un header composÃ© comme "Exp. Orale & Vocabulaire" peut matcher
+  //    plusieurs matiÃ¨res DB â€” on somme leurs notes).
   const matchedSubjects = await Promise.all(
     subjectColumns.map(async (sc) => {
       const dbSubjects = await matchSubjectsToDb(sc.subjectName, sc.rawHeader, institutionId, subjectCache)
@@ -2007,7 +2007,7 @@ export async function renderBulletinFromTemplate(params: {
     })
   )
 
-  // 10. Charger toutes les notes de l'élève pour l'année scolaire
+  // 10. Charger toutes les notes de l'Ã©lÃ¨ve pour l'annÃ©e scolaire
   const grades = await db.grade.findMany({
     where: {
       studentId,
@@ -2021,12 +2021,12 @@ export async function renderBulletinFromTemplate(params: {
       trimester: true,
     },
   })
-  // Index : subjectId → Map<key=`${trimester}|${type}`, number[]>
-  // ⚠ IMPORTANT : On normalise les clés en NFC (composed Unicode form) pour
-  // éviter les problèmes de matching entre '3ème période' (composed) et
-  // '3ème période' (decomposed). Sans cette normalisation, les notes de
-  // T2 et T3 peuvent ne pas être trouvées si la DB stocke les types avec
-  // une forme Unicode différente du cellTypeMap.
+  // Index : subjectId â†’ Map<key=`${trimester}|${type}`, number[]>
+  // âš  IMPORTANT : On normalise les clÃ©s en NFC (composed Unicode form) pour
+  // Ã©viter les problÃ¨mes de matching entre '3Ã¨me pÃ©riode' (composed) et
+  // '3Ã¨me pÃ©riode' (decomposed). Sans cette normalisation, les notes de
+  // T2 et T3 peuvent ne pas Ãªtre trouvÃ©es si la DB stocke les types avec
+  // une forme Unicode diffÃ©rente du cellTypeMap.
   const gradesBySubject = new Map<string, Map<string, number[]>>()
   for (const g of grades) {
     if (!gradesBySubject.has(g.subjectId)) gradesBySubject.set(g.subjectId, new Map())
@@ -2037,57 +2037,57 @@ export async function renderBulletinFromTemplate(params: {
     gradesBySubject.get(g.subjectId)!.get(key)!.push(g.value)
   }
 
-  // 11. Préparer la ligne de l'élève
-  // Mapping des 9 colonnes par matière → (trimester, type)
+  // 11. PrÃ©parer la ligne de l'Ã©lÃ¨ve
+  // Mapping des 9 colonnes par matiÃ¨re â†’ (trimester, type)
   const cellTypeMap: Array<{ trimester: string; type: string }> = [
-    { trimester: '1er', type: '1ère période' },
-    { trimester: '1er', type: '2ème période' },
+    { trimester: '1er', type: '1Ã¨re pÃ©riode' },
+    { trimester: '1er', type: '2Ã¨me pÃ©riode' },
     { trimester: '1er', type: 'examen' },
-    { trimester: '2eme', type: '3ème période' },
-    { trimester: '2eme', type: '4ème période' },
+    { trimester: '2eme', type: '3Ã¨me pÃ©riode' },
+    { trimester: '2eme', type: '4Ã¨me pÃ©riode' },
     { trimester: '2eme', type: 'examen' },
-    { trimester: '3eme', type: '5ème période' },
-    { trimester: '3eme', type: '6ème période' },
+    { trimester: '3eme', type: '5Ã¨me pÃ©riode' },
+    { trimester: '3eme', type: '6Ã¨me pÃ©riode' },
     { trimester: '3eme', type: 'examen' },
   ]
 
-  // Ligne élève : 11 colonnes identité + N×9 colonnes notes
+  // Ligne Ã©lÃ¨ve : 11 colonnes identitÃ© + NÃ—9 colonnes notes
   const studentRow: unknown[] = new Array(headerRow1.length).fill(null)
-  // Identité
+  // IdentitÃ©
   studentRow[0] = `${student.lastName || ''} ${student.firstName || ''}`.trim() // NOMS
-  studentRow[1] = student.user.userCode || '' // N° ID
+  studentRow[1] = student.user.userCode || '' // NÂ° ID
   studentRow[2] = student.gender || '' // SEXE
   studentRow[3] = student.dateOfBirth || '' // DATE DE NAISS
   studentRow[4] = student.class.name // CLASSE
-  // Cols 5-10 (N° PERM, PROVINCE, VILLE, COMMUNE, ECOLE, CODE) : laisser vide
+  // Cols 5-10 (NÂ° PERM, PROVINCE, VILLE, COMMUNE, ECOLE, CODE) : laisser vide
 
-  // Notes : pour chaque matière du template, placer les 9 valeurs
-  // ⚠ IMPORTANT : On suit les matières déjà utilisées pour éviter que
-  // deux colonnes "Exp. Orale" (une pour Français, une pour Langues
-  // congolaises) ne pointent vers la MÊME matière DB. Chaque colonne
-  // doit utiliser une matière DIFFÉRENTE.
+  // Notes : pour chaque matiÃ¨re du template, placer les 9 valeurs
+  // âš  IMPORTANT : On suit les matiÃ¨res dÃ©jÃ  utilisÃ©es pour Ã©viter que
+  // deux colonnes "Exp. Orale" (une pour FranÃ§ais, une pour Langues
+  // congolaises) ne pointent vers la MÃŠME matiÃ¨re DB. Chaque colonne
+  // doit utiliser une matiÃ¨re DIFFÃ‰RENTE.
   let gradesInserted = 0
-  const usedSubjectIds = new Set<string>() // Track les matières déjà assignées
+  const usedSubjectIds = new Set<string>() // Track les matiÃ¨res dÃ©jÃ  assignÃ©es
   for (const { column, dbSubjects } of matchedSubjects) {
     if (dbSubjects.length === 0) continue
 
-    // ⚠ Trouver la première matière NON ENCORE UTILISÉE qui A DES NOTES.
-    // On ne prend pas juste la première non-utilisée — on veut celle qui
-    // a des grades pour cet élève, sinon la colonne sera vide.
+    // âš  Trouver la premiÃ¨re matiÃ¨re NON ENCORE UTILISÃ‰E qui A DES NOTES.
+    // On ne prend pas juste la premiÃ¨re non-utilisÃ©e â€” on veut celle qui
+    // a des grades pour cet Ã©lÃ¨ve, sinon la colonne sera vide.
     let bestDbSub = dbSubjects.find(s =>
       !usedSubjectIds.has(s.id) && gradesBySubject.has(s.id)
     )
-    // Si aucune non-utilisée avec notes, fallback : première avec notes
+    // Si aucune non-utilisÃ©e avec notes, fallback : premiÃ¨re avec notes
     if (!bestDbSub) {
       bestDbSub = dbSubjects.find(s => gradesBySubject.has(s.id)) || dbSubjects[0]
     }
-    // Marquer cette matière comme utilisée
+    // Marquer cette matiÃ¨re comme utilisÃ©e
     usedSubjectIds.add(bestDbSub.id)
 
     for (let i = 0; i < 9; i++) {
       const { trimester, type } = cellTypeMap[i]
       const key = `${trimester}|${type}`.normalize('NFC').trim()
-      // ⚠ IMPORTANT : On utilise UNIQUEMENT la matière choisie (bestDbSub).
+      // âš  IMPORTANT : On utilise UNIQUEMENT la matiÃ¨re choisie (bestDbSub).
       let cellValue: number | null = null
       const subjGrades = gradesBySubject.get(bestDbSub.id)
       if (subjGrades) {
@@ -2103,16 +2103,16 @@ export async function renderBulletinFromTemplate(params: {
     }
   }
 
-  // ⚠ Calculer le total annuel DIRECTEMENT depuis les notes placées dans la
-  // LISTE (les mêmes notes que le bulletin visualisé utilise via VLOOKUP).
+  // âš  Calculer le total annuel DIRECTEMENT depuis les notes placÃ©es dans la
+  // LISTE (les mÃªmes notes que le bulletin visualisÃ© utilise via VLOOKUP).
   // On ne PAS se base sur fillBulletinSheetDirectly (qui fait son propre
-  // matching et peut donner des résultats différents).
-  // Pour chaque matière matched, on somme les 9 notes (6 périodes + 3 examens).
+  // matching et peut donner des rÃ©sultats diffÃ©rents).
+  // Pour chaque matiÃ¨re matched, on somme les 9 notes (6 pÃ©riodes + 3 examens).
   let computedAnnualTotal = 0
   const usedSubjectIdsForTotal = new Set<string>()
   for (const { column, dbSubjects } of matchedSubjects) {
     if (dbSubjects.length === 0) continue
-    // Choisir la même matière DB que le remplissage LISTE
+    // Choisir la mÃªme matiÃ¨re DB que le remplissage LISTE
     let bestDbSub = dbSubjects.find(s =>
       !usedSubjectIdsForTotal.has(s.id) && gradesBySubject.has(s.id)
     )
@@ -2135,18 +2135,18 @@ export async function renderBulletinFromTemplate(params: {
   computedAnnualTotal = Math.round(computedAnnualTotal * 100) / 100
   console.log(`[BULLETIN_RENDER] Computed annual total from matched subjects: ${computedAnnualTotal} (gradesInserted=${gradesInserted})`)
 
-  // 12. ⚠ CRITIQUE — Utiliser ExcelJS pour modifier le template (pas SheetJS).
+  // 12. âš  CRITIQUE â€” Utiliser ExcelJS pour modifier le template (pas SheetJS).
   //     SheetJS community perd 89% du formatage (styles, bordures, fusions,
-  //     largeurs de colonnes) pendant le round-trip lecture→écriture.
-  //     ExcelJS préserve ces éléments car il modifie le XML existant au lieu
+  //     largeurs de colonnes) pendant le round-trip lectureâ†’Ã©criture.
+  //     ExcelJS prÃ©serve ces Ã©lÃ©ments car il modifie le XML existant au lieu
   //     de le reconstruire from scratch.
   //
   //     Approche :
-  //       a. Charger le template original avec ExcelJS (préserve tout le formatage)
-  //       b. Effacer les données des rows 3+ dans la feuille LISTE
-  //       c. Insérer la ligne de l'élève à row 3
-  //       d. Mettre à jour BULLETIN!I3 avec le nom de l'élève
-  //       e. Écrire le buffer (le formatage original est préservé)
+  //       a. Charger le template original avec ExcelJS (prÃ©serve tout le formatage)
+  //       b. Effacer les donnÃ©es des rows 3+ dans la feuille LISTE
+  //       c. InsÃ©rer la ligne de l'Ã©lÃ¨ve Ã  row 3
+  //       d. Mettre Ã  jour BULLETIN!I3 avec le nom de l'Ã©lÃ¨ve
+  //       e. Ã‰crire le buffer (le formatage original est prÃ©servÃ©)
   //       f. Post-traiter avec JSZip pour ajouter fullCalcOnLoad
   console.log('[BULLETIN_RENDER] Loading template with ExcelJS for style-preserving modification...')
 
@@ -2156,39 +2156,39 @@ export async function renderBulletinFromTemplate(params: {
   // 12a. Trouver la feuille LISTE dans ExcelJS (par nom)
   const listeWs = exceljsWb.getWorksheet(sheetName)
   if (!listeWs) {
-    return { error: `Feuille "${sheetName}" introuvable après chargement ExcelJS`, code: 'NO_LISTE_SHEET' }
+    return { error: `Feuille "${sheetName}" introuvable aprÃ¨s chargement ExcelJS`, code: 'NO_LISTE_SHEET' }
   }
 
-  // 12b. Effacer toutes les lignes à partir de row 3 (row 1 et 2 = headers).
-  //      On parcourt chaque ligne de row 3 jusqu'à la dernière, et on met
-  //      chaque cellule à null. On préserve les styles de la ligne (pour
-  //      que la ligne élève hérite du bon formatage).
+  // 12b. Effacer toutes les lignes Ã  partir de row 3 (row 1 et 2 = headers).
+  //      On parcourt chaque ligne de row 3 jusqu'Ã  la derniÃ¨re, et on met
+  //      chaque cellule Ã  null. On prÃ©serve les styles de la ligne (pour
+  //      que la ligne Ã©lÃ¨ve hÃ©rite du bon formatage).
   const lastRow = listeWs.rowCount
   console.log(`[BULLETIN_RENDER] Clearing LISTE rows 3 to ${lastRow}...`)
   for (let rowNum = 3; rowNum <= lastRow; rowNum++) {
     const row = listeWs.getRow(rowNum)
-    // Mettre chaque cellule à null tout en préservant le style
+    // Mettre chaque cellule Ã  null tout en prÃ©servant le style
     const lastCol = (headerRow1 as unknown[]).length || listeWs.columnCount
     for (let colNum = 1; colNum <= lastCol; colNum++) {
       const cell = row.getCell(colNum)
       // On efface la valeur mais on garde le style (cell.style reste intact)
       cell.value = null
     }
-    // Marquer la ligne comme modifiée pour qu'ExcelJS la réécrive
+    // Marquer la ligne comme modifiÃ©e pour qu'ExcelJS la rÃ©Ã©crive
     row.commit()
   }
 
-  // 12c. Insérer la ligne élève à row 3.
+  // 12c. InsÃ©rer la ligne Ã©lÃ¨ve Ã  row 3.
   //      ExcelJS utilise 1-based indexing pour les rows ET les columns.
-  //      studentRow est 0-based (index 0 = colonne A), donc on décale de +1.
+  //      studentRow est 0-based (index 0 = colonne A), donc on dÃ©cale de +1.
   console.log(`[BULLETIN_RENDER] Inserting student data at LISTE row 3...`)
   const studentRowData = listeWs.getRow(3)
-  // Identité (colonnes A à E = 1 à 5)
-  // A3 = NOMS, B3 = N° ID, C3 = SEXE, D3 = DATE DE NAISS, E3 = CLASSE
+  // IdentitÃ© (colonnes A Ã  E = 1 Ã  5)
+  // A3 = NOMS, B3 = NÂ° ID, C3 = SEXE, D3 = DATE DE NAISS, E3 = CLASSE
   studentRowData.getCell(1).value = `${student.lastName || ''} ${student.firstName || ''}`.trim() // NOMS
-  studentRowData.getCell(2).value = student.user.userCode || '' // N° ID
+  studentRowData.getCell(2).value = student.user.userCode || '' // NÂ° ID
   studentRowData.getCell(3).value = student.gender || '' // SEXE
-  // dateOfBirth : ExcelJS gère les dates comme objets Date
+  // dateOfBirth : ExcelJS gÃ¨re les dates comme objets Date
   if (student.dateOfBirth) {
     try {
       const dob = new Date(student.dateOfBirth)
@@ -2205,22 +2205,22 @@ export async function renderBulletinFromTemplate(params: {
   }
   studentRowData.getCell(5).value = student.class.name // CLASSE
 
-  // ⚠ NOUVEAU — Insérer ville, commune, N° élève, N° PERM dans LISTE
-  // LISTE headers: F=N° PERM, G=PROVINCE, H=VILLE, I=COMMUNE, J=ECOLE, K=CODE
-  // On utilise K (CODE) pour le N° élève (9 chiffres) et F pour N° PERM (13 chiffres)
+  // âš  NOUVEAU â€” InsÃ©rer ville, commune, NÂ° Ã©lÃ¨ve, NÂ° PERM dans LISTE
+  // LISTE headers: F=NÂ° PERM, G=PROVINCE, H=VILLE, I=COMMUNE, J=ECOLE, K=CODE
+  // On utilise K (CODE) pour le NÂ° Ã©lÃ¨ve (9 chiffres) et F pour NÂ° PERM (13 chiffres)
   const studentAny = student as unknown as Record<string, unknown>
-  studentRowData.getCell(6).value = (studentAny.numeroPerm as string) || ''  // F = N° PERM
+  studentRowData.getCell(6).value = (studentAny.numeroPerm as string) || ''  // F = NÂ° PERM
   studentRowData.getCell(8).value = (studentAny.ville as string) || ''       // H = VILLE
   studentRowData.getCell(9).value = (studentAny.commune as string) || ''     // I = COMMUNE
-  studentRowData.getCell(11).value = (studentAny.numeroEleve as string) || '' // K = CODE (N° élève)
+  studentRowData.getCell(11).value = (studentAny.numeroEleve as string) || '' // K = CODE (NÂ° Ã©lÃ¨ve)
 
-  // Notes : pour chaque matière, placer les 9 valeurs dans les colonnes correspondantes
-  // studentRow était préparé avec les valeurs aux bons index (0-based)
-  // On réutilise les valeurs déjà calculées dans studentRow[]
+  // Notes : pour chaque matiÃ¨re, placer les 9 valeurs dans les colonnes correspondantes
+  // studentRow Ã©tait prÃ©parÃ© avec les valeurs aux bons index (0-based)
+  // On rÃ©utilise les valeurs dÃ©jÃ  calculÃ©es dans studentRow[]
   for (let colIdx = 0; colIdx < studentRow.length; colIdx++) {
     const val = studentRow[colIdx]
     if (val === null || val === undefined) continue
-    // Sauter les 5 premières colonnes (identité, déjà remplies ci-dessus)
+    // Sauter les 5 premiÃ¨res colonnes (identitÃ©, dÃ©jÃ  remplies ci-dessus)
     if (colIdx < 5) continue
     // ExcelJS : colonne = colIdx + 1 (1-based), row = 3
     const cell = studentRowData.getCell(colIdx + 1)
@@ -2233,22 +2233,22 @@ export async function renderBulletinFromTemplate(params: {
   studentRowData.commit()
   console.log(`[BULLETIN_RENDER] Student row inserted: ${gradesInserted} grades placed`)
 
-  // 12d. ⚠ CRITIQUE — Mettre à jour BULLETIN!I3 avec le nom de l'élève.
+  // 12d. âš  CRITIQUE â€” Mettre Ã  jour BULLETIN!I3 avec le nom de l'Ã©lÃ¨ve.
   //      La feuille BULLETIN contient 247 formules VLOOKUP qui utilisent
-  //      la cellule I3 comme clé de recherche pour puller les données de
-  //      l'élève depuis LISTE.
+  //      la cellule I3 comme clÃ© de recherche pour puller les donnÃ©es de
+  //      l'Ã©lÃ¨ve depuis LISTE.
   const bulletinWsExceljs = exceljsWb.getWorksheet('BULLETIN')
   if (bulletinWsExceljs) {
-    // ⚠ Nom de l'élève en MAJUSCULES
+    // âš  Nom de l'Ã©lÃ¨ve en MAJUSCULES
     const studentName = `${student.lastName || ''} ${student.firstName || ''}`.trim().toUpperCase()
-    // I3 = colonne I (9ème colonne, 1-based), row 3
+    // I3 = colonne I (9Ã¨me colonne, 1-based), row 3
     const i3Cell = bulletinWsExceljs.getCell('I3')
     i3Cell.value = studentName
-    console.log('[BULLETIN_RENDER] BULLETIN!I3 mis à jour avec le nom élève (MAJ):', studentName)
+    console.log('[BULLETIN_RENDER] BULLETIN!I3 mis Ã  jour avec le nom Ã©lÃ¨ve (MAJ):', studentName)
 
-    // ⚠ Insérer l'année scolaire selon l'année sélectionnée dans le tableau de bord
-    // Le schoolYear passé en paramètre est comme "2024-2025"
-    // Le template contient "ANNEE SCOLAIRE 20….. - 20….." → remplacer par l'année réelle
+    // âš  InsÃ©rer l'annÃ©e scolaire selon l'annÃ©e sÃ©lectionnÃ©e dans le tableau de bord
+    // Le schoolYear passÃ© en paramÃ¨tre est comme "2024-2025"
+    // Le template contient "ANNEE SCOLAIRE 20â€¦.. - 20â€¦.." â†’ remplacer par l'annÃ©e rÃ©elle
     const r7cell = bulletinWsExceljs.getRow(7).getCell(1)
     let r7val: string
     if (r7cell.value) {
@@ -2262,9 +2262,9 @@ export async function renderBulletinFromTemplate(params: {
     } else {
       r7val = ''
     }
-    // Utiliser le schoolYear passé en paramètre (ex: "2024-2025")
+    // Utiliser le schoolYear passÃ© en paramÃ¨tre (ex: "2024-2025")
     // Si schoolYear contient un "-", on l'utilise directement
-    // Sinon, on calcule à partir de l'année courante
+    // Sinon, on calcule Ã  partir de l'annÃ©e courante
     let schoolYearStr: string
     if (schoolYear && schoolYear.includes('-')) {
       schoolYearStr = schoolYear.replace(/\s/g, '')
@@ -2275,46 +2275,46 @@ export async function renderBulletinFromTemplate(params: {
       const currentYear = new Date().getFullYear()
       schoolYearStr = `${currentYear}-${currentYear + 1}`
     }
-    // Remplacer "20….. - 20….." par l'année scolaire
-    const updatedR7 = r7val.replace(/20[….]+\s*-\s*20[….]+/g, schoolYearStr)
+    // Remplacer "20â€¦.. - 20â€¦.." par l'annÃ©e scolaire
+    const updatedR7 = r7val.replace(/20[â€¦.]+\s*-\s*20[â€¦.]+/g, schoolYearStr)
       .replace(/20\.{2,}\s*-\s*20\.{2,}/g, schoolYearStr)
       .replace(/ANNEE SCOLAIRE\s*20[^\d]*-\s*20[^\d]*/g, `ANNEE SCOLAIRE ${schoolYearStr}`)
     if (updatedR7 !== r7val) {
       bulletinWsExceljs.getRow(7).getCell(1).value = updatedR7
-      console.log('[BULLETIN_RENDER] Année scolaire insérée (selon sélection):', schoolYearStr)
+      console.log('[BULLETIN_RENDER] AnnÃ©e scolaire insÃ©rÃ©e (selon sÃ©lection):', schoolYearStr)
     }
 
-    // ⚠ NOUVEAU — Écrire directement ville, commune, N° élève, N° PERM
-    // dans l'en-tête du BULLETIN (rows 3-6) AVEC LES ÉTIQUETTES.
-    // On préserve le formatage du template (font, fill, border) et on
-    // ajuste l'alignment pour que le texte avec étiquette tienne dans la cellule.
+    // âš  NOUVEAU â€” Ã‰crire directement ville, commune, NÂ° Ã©lÃ¨ve, NÂ° PERM
+    // dans l'en-tÃªte du BULLETIN (rows 3-6) AVEC LES Ã‰TIQUETTES.
+    // On prÃ©serve le formatage du template (font, fill, border) et on
+    // ajuste l'alignment pour que le texte avec Ã©tiquette tienne dans la cellule.
     const sAny = student as unknown as Record<string, unknown>
     const ville = (sAny.ville as string) || ''
     const commune = (sAny.commune as string) || ''
     const numeroEleve = (sAny.numeroEleve as string) || ''
     const numeroPerm = (sAny.numeroPerm as string) || ''
 
-    // Helper : écrire une valeur avec étiquette en préservant le format du template
+    // Helper : Ã©crire une valeur avec Ã©tiquette en prÃ©servant le format du template
     const writeWithLabel = (rowNum: number, col: number, label: string, value: string) => {
       if (!value) return
       const cell = bulletinWsExceljs.getRow(rowNum).getCell(col)
-      // Préserver le font existant (size, bold, color) du template
+      // PrÃ©server le font existant (size, bold, color) du template
       const existingFont = cell.font
       cell.value = `${label} ${value}`
-      // Ajuster l'alignment : réduire l'indent pour que le texte avec étiquette tienne
+      // Ajuster l'alignment : rÃ©duire l'indent pour que le texte avec Ã©tiquette tienne
       cell.alignment = {
         horizontal: 'left',
         vertical: 'middle',
-        indent: 1,  // indent réduit (le template utilise 13, trop grand avec étiquette)
+        indent: 1,  // indent rÃ©duit (le template utilise 13, trop grand avec Ã©tiquette)
         wrapText: false,
       }
-      // Préserver le font du template
+      // PrÃ©server le font du template
       if (existingFont) {
         cell.font = existingFont
       }
     }
 
-    // Helper : écrire avec étiquette en alignment center (pour col I)
+    // Helper : Ã©crire avec Ã©tiquette en alignment center (pour col I)
     const writeWithLabelCenter = (rowNum: number, col: number, label: string, value: string) => {
       if (!value) return
       const cell = bulletinWsExceljs.getRow(rowNum).getCell(col)
@@ -2330,10 +2330,10 @@ export async function renderBulletinFromTemplate(params: {
       }
     }
 
-    // Col A (rows 3-5) — étiquettes gauche EN MAJUSCULES
+    // Col A (rows 3-5) â€” Ã©tiquettes gauche EN MAJUSCULES
     writeWithLabel(3, 1, 'VILLE :', ville)
     writeWithLabel(4, 1, 'COMMUNE :', commune)
-    // Row 5 col A = École — utiliser le nom de l'institution depuis la DB
+    // Row 5 col A = Ã‰cole â€” utiliser le nom de l'institution depuis la DB
     // (pas "C.S EXCEL" du template)
     let institutionName = ''
     try {
@@ -2344,7 +2344,7 @@ export async function renderBulletinFromTemplate(params: {
       institutionName = inst?.name || ''
     } catch { institutionName = '' }
     if (institutionName) {
-      writeWithLabel(5, 1, 'ÉCOLE :', institutionName)
+      writeWithLabel(5, 1, 'Ã‰COLE :', institutionName)
     } else {
       // Fallback : utiliser la valeur du template
       const ecoleVal = bulletinWsExceljs.getRow(5).getCell(1).value
@@ -2354,33 +2354,33 @@ export async function renderBulletinFromTemplate(params: {
         else if (typeof ecoleVal === 'string') ecoleStr = ecoleVal
         else ecoleStr = String(ecoleVal)
       }
-      if (ecoleStr && !ecoleStr.toLowerCase().startsWith('école') && !ecoleStr.toLowerCase().startsWith('ecole')) {
-        writeWithLabel(5, 1, 'ÉCOLE :', ecoleStr)
+      if (ecoleStr && !ecoleStr.toLowerCase().startsWith('Ã©cole') && !ecoleStr.toLowerCase().startsWith('ecole')) {
+        writeWithLabel(5, 1, 'Ã‰COLE :', ecoleStr)
       }
     }
 
-    // ⚠ Code et N° PERM écrits en TEXTE SIMPLE (sans cases quadrillées) pour éviter le débordement.
-    // ⚠ Code commence au même endroit que École (A6:H6 merged, même indent que writeWithLabel)
-    // ⚠ N° PERM commence au même endroit que Classe (I6:V6 merged, même indent que writeWithLabel)
-    // Toutes les étiquettes en MAJUSCULES.
+    // âš  Code et NÂ° PERM Ã©crits en TEXTE SIMPLE (sans cases quadrillÃ©es) pour Ã©viter le dÃ©bordement.
+    // âš  Code commence au mÃªme endroit que Ã‰cole (A6:H6 merged, mÃªme indent que writeWithLabel)
+    // âš  NÂ° PERM commence au mÃªme endroit que Classe (I6:V6 merged, mÃªme indent que writeWithLabel)
+    // Toutes les Ã©tiquettes en MAJUSCULES.
 
     if (numeroEleve) {
-      // Utiliser writeWithLabel pour avoir le MÊME indent que École (indent: 1)
+      // Utiliser writeWithLabel pour avoir le MÃŠME indent que Ã‰cole (indent: 1)
       writeWithLabel(6, 1, 'CODE :', numeroEleve)
-      console.log('[BULLETIN_RENDER] CODE écrit en texte simple:', numeroEleve)
+      console.log('[BULLETIN_RENDER] CODE Ã©crit en texte simple:', numeroEleve)
     }
 
     if (numeroPerm) {
-      // Utiliser writeWithLabel pour avoir le MÊME indent que Classe (indent: 1)
-      writeWithLabel(6, 9, 'N° PERM :', numeroPerm)
-      console.log('[BULLETIN_RENDER] N° PERM écrit en texte simple:', numeroPerm)
+      // Utiliser writeWithLabel pour avoir le MÃŠME indent que Classe (indent: 1)
+      writeWithLabel(6, 9, 'NÂ° PERM :', numeroPerm)
+      console.log('[BULLETIN_RENDER] NÂ° PERM Ã©crit en texte simple:', numeroPerm)
     }
 
-    // Col I (rows 3-5) — étiquettes droite EN MAJUSCULES
-    // ⚠ Nom (row 3) et Date de naissance (row 4) doivent avoir le MÊME alignment
-    // pour être au même niveau visuel
+    // Col I (rows 3-5) â€” Ã©tiquettes droite EN MAJUSCULES
+    // âš  Nom (row 3) et Date de naissance (row 4) doivent avoir le MÃŠME alignment
+    // pour Ãªtre au mÃªme niveau visuel
     writeWithLabel(3, 9, 'NOM :', studentName)
-    // Row 4 col I = Date de naissance — même alignment que Nom (left, indent 1)
+    // Row 4 col I = Date de naissance â€” mÃªme alignment que Nom (left, indent 1)
     let dobStr = ''
     if (student.dateOfBirth) {
       try {
@@ -2402,8 +2402,8 @@ export async function renderBulletinFromTemplate(params: {
     if (className) {
       writeWithLabel(5, 9, 'CLASSE :', className)
     }
-    // ⚠ SEXE : afficher "SEXE : M" ou "SEXE : F" dans Q5 (zone réservée Q5:V5)
-    // Le template a Q5:V5 merged contenant "M" — c'est le champ SEXE
+    // âš  SEXE : afficher "SEXE : M" ou "SEXE : F" dans Q5 (zone rÃ©servÃ©e Q5:V5)
+    // Le template a Q5:V5 merged contenant "M" â€” c'est le champ SEXE
     const gender = student.gender || ''
     if (gender) {
       const sexCell = bulletinWsExceljs.getRow(5).getCell(17)  // Q = col 17
@@ -2412,13 +2412,13 @@ export async function renderBulletinFromTemplate(params: {
       sexCell.alignment = { horizontal: 'center', vertical: 'middle' }
       const sexFont = sexCell.font || {}
       sexCell.font = { ...sexFont, size: 11, bold: true }
-      console.log('[BULLETIN_RENDER] SEXE écrit dans Q5:', sexLabel)
+      console.log('[BULLETIN_RENDER] SEXE Ã©crit dans Q5:', sexLabel)
     }
 
-    // ⚠ N° PERM est déjà écrit dans la section combinée ci-dessus (Code + N° PERM)
+    // âš  NÂ° PERM est dÃ©jÃ  Ã©crit dans la section combinÃ©e ci-dessus (Code + NÂ° PERM)
 
-    // ⚠ Configurer la mise en page pour impression Excel
-    // Le bulletin doit REMPLIR toute la page A4 portrait sans être coupé.
+    // âš  Configurer la mise en page pour impression Excel
+    // Le bulletin doit REMPLIR toute la page A4 portrait sans Ãªtre coupÃ©.
     // 
     // Le template original a ~50 lignes. A4 portrait = ~813 points imprimables
     // (avec marges 0.2"). On calcule la hauteur exacte pour remplir la page.
@@ -2430,19 +2430,19 @@ export async function renderBulletinFromTemplate(params: {
     // Total data+footer rows: 40
     // Available: 813 - 235 = 578 points pour 40 rows = ~14.5 par row
     //
-    // Pour REMPLIR la page, on augmente légèrement et laisse fitToHeight=1
+    // Pour REMPLIR la page, on augmente lÃ©gÃ¨rement et laisse fitToHeight=1
     // faire l'ajustement exact.
-    // ⚠ Les hauteurs de lignes sont définies APRÈS fillBulletinSheetDirectly
-    // (plus bas dans le code) pour ne pas être écrasées.
+    // âš  Les hauteurs de lignes sont dÃ©finies APRÃˆS fillBulletinSheetDirectly
+    // (plus bas dans le code) pour ne pas Ãªtre Ã©crasÃ©es.
 
-    // 2. Augmenter la taille de police pour les données (rows 11-46)
+    // 2. Augmenter la taille de police pour les donnÃ©es (rows 11-46)
     for (let r = 11; r <= 46; r++) {
       const row = bulletinWsExceljs.getRow(r)
       for (let c = 1; c <= 22; c++) {
         const cell = row.getCell(c)
         if (cell.value !== null && cell.value !== undefined) {
           const existingFont = cell.font || {}
-          // Garder la taille existante si >= 9, sinon mettre à 9
+          // Garder la taille existante si >= 9, sinon mettre Ã  9
           if (!existingFont.size || existingFont.size < 9) {
             cell.font = {
               ...existingFont,
@@ -2453,49 +2453,49 @@ export async function renderBulletinFromTemplate(params: {
       }
     }
     
-    // 3. ⚠ PRÉSERVER la mise en page du template (ne pas override pageSetup/marges/printArea).
-    // Le template a déjà: scale=69, fitToPage=true, marges ajustées, printArea=A1:V70.
+    // 3. âš  PRÃ‰SERVER la mise en page du template (ne pas override pageSetup/marges/printArea).
+    // Le template a dÃ©jÃ : scale=69, fitToPage=true, marges ajustÃ©es, printArea=A1:V70.
     // Le post-traitement XML (plus bas) se chargera d'ajuster scale et marges pour
     // remplir toute la page A4.
-    console.log('[BULLETIN_RENDER] Mise en page du template préservée (post-traitement XML ajustera scale+marges)')
+    console.log('[BULLETIN_RENDER] Mise en page du template prÃ©servÃ©e (post-traitement XML ajustera scale+marges)')
   } else {
-    console.log('[BULLETIN_RENDER] Pas de feuille BULLETIN dans le template — skip I3 update')
+    console.log('[BULLETIN_RENDER] Pas de feuille BULLETIN dans le template â€” skip I3 update')
   }
 
-  // 12e. ⚠ CRITIQUE — Recalculer les formules VLOOKUP de la feuille BULLETIN
+  // 12e. âš  CRITIQUE â€” Recalculer les formules VLOOKUP de la feuille BULLETIN
   //      en JavaScript (sans LibreOffice).
   //
-  //      Ni ExcelJS ni SheetJS ne calculent les formules — ils gardent les
-  //      valeurs cachées (.result) telles quelles. Après modification de
+  //      Ni ExcelJS ni SheetJS ne calculent les formules â€” ils gardent les
+  //      valeurs cachÃ©es (.result) telles quelles. AprÃ¨s modification de
   //      LISTE + BULLETIN!I3, les 247 formules VLOOKUP ont des valeurs
-  //      cachées STALE (de l'ancien élève du template original).
+  //      cachÃ©es STALE (de l'ancien Ã©lÃ¨ve du template original).
   //
-  //      Sur Vercel, LibreOffice (soffice) n'est PAS disponible — on ne peut
+  //      Sur Vercel, LibreOffice (soffice) n'est PAS disponible â€” on ne peut
   //      pas convertir le xlsx en HTML via soffice. Il faut donc recalculer
-  //      les VLOOKUP nous-mêmes pour que l'aperçu ExcelJS affiche les bonnes
+  //      les VLOOKUP nous-mÃªmes pour que l'aperÃ§u ExcelJS affiche les bonnes
   //      valeurs.
   //
   //      Le pattern de formule est :
   //        =IF(I3<>"",VLOOKUP(I3,LISTE!A3:HP72,N,FALSE),"")
-  //      On parse N (l'index de colonne à retourner), on cherche le nom de
-  //      l'élève dans LISTE colonne A (rows 3+), et on récupère la valeur à
+  //      On parse N (l'index de colonne Ã  retourner), on cherche le nom de
+  //      l'Ã©lÃ¨ve dans LISTE colonne A (rows 3+), et on rÃ©cupÃ¨re la valeur Ã 
   //      la colonne N (offset depuis A).
   console.log('[BULLETIN_RENDER] Recalculating VLOOKUP formulas in BULLETIN sheet (no LibreOffice needed)...')
   if (bulletinWsExceljs) {
     recalculateBulletinFormulas(exceljsWb, sheetName, 'BULLETIN')
 
-    // 12e2. ⚠ CRITIQUE — Remplacer TOUTES les formules restantes par leurs
-    //       valeurs calculées (pas seulement VLOOKUP).
+    // 12e2. âš  CRITIQUE â€” Remplacer TOUTES les formules restantes par leurs
+    //       valeurs calculÃ©es (pas seulement VLOOKUP).
     //
     //       Sur Windows, Excel propose un bouton "Activer le contenu" qui
-    //       recalcule les formules à l'ouverture. Mais sur Android, iOS,
-    //       macOS et Ubuntu, ce bouton n'existe pas — les formules affichent
-    //       leurs valeurs CACHÉES STALE (du template original).
+    //       recalcule les formules Ã  l'ouverture. Mais sur Android, iOS,
+    //       macOS et Ubuntu, ce bouton n'existe pas â€” les formules affichent
+    //       leurs valeurs CACHÃ‰ES STALE (du template original).
     //
-    //       En remplaçant TOUTES les cellules formule par leur valeur
-    //       calculée (ou vide si pas de valeur), on garantit que le fichier
-    //       Excel affiche les bonnes données sur TOUS les navigateurs
-    //       (Windows, Mac, Linux, Android, iOS) — sans besoin de recalc.
+    //       En remplaÃ§ant TOUTES les cellules formule par leur valeur
+    //       calculÃ©e (ou vide si pas de valeur), on garantit que le fichier
+    //       Excel affiche les bonnes donnÃ©es sur TOUS les navigateurs
+    //       (Windows, Mac, Linux, Android, iOS) â€” sans besoin de recalc.
     console.log('[BULLETIN_RENDER] Replacing ALL remaining formulas with their cached values...')
     let replacedCount = 0
     bulletinWsExceljs.eachRow({ includeEmpty: false }, (row) => {
@@ -2506,13 +2506,13 @@ export async function renderBulletinFromTemplate(params: {
           typeof cell.value === 'object'
         ) {
           const cellVal = cell.value as unknown as Record<string, unknown>
-          // Gérer les cellules avec formule propre ET les cellules avec
-          // formule partagée (sharedFormula). Les deux causent l'erreur
+          // GÃ©rer les cellules avec formule propre ET les cellules avec
+          // formule partagÃ©e (sharedFormula). Les deux causent l'erreur
           // "Shared Formula master must exist" si on remplace le master
-          // sans aussi remplacer les cells qui le référencent.
+          // sans aussi remplacer les cells qui le rÃ©fÃ©rencent.
           if ('formula' in cellVal || 'sharedFormula' in cellVal) {
             const result = cellVal.result
-            // Si le résultat est null/undefined, on met une chaîne vide
+            // Si le rÃ©sultat est null/undefined, on met une chaÃ®ne vide
             cell.value = (result === null || result === undefined ? '' : result) as string | number | boolean | null
             replacedCount++
           }
@@ -2522,34 +2522,34 @@ export async function renderBulletinFromTemplate(params: {
     console.log(`[BULLETIN_RENDER] Replaced ${replacedCount} remaining formula cells (including shared formulas) with their values`)
   }
 
-  // 12e3. ⚠ CRITIQUE — Remplir DIRECTEMENT la feuille BULLETIN avec les notes
-  //       de l'élève, les PTS OBT calculés, les sous-totaux et le rang.
-  //       On ne depend plus des VLOOKUP — on remplit chaque ligne du BULLETIN
-  //       ligne par ligne, en respectant la sélection (trimestre/période).
+  // 12e3. âš  CRITIQUE â€” Remplir DIRECTEMENT la feuille BULLETIN avec les notes
+  //       de l'Ã©lÃ¨ve, les PTS OBT calculÃ©s, les sous-totaux et le rang.
+  //       On ne depend plus des VLOOKUP â€” on remplit chaque ligne du BULLETIN
+  //       ligne par ligne, en respectant la sÃ©lection (trimestre/pÃ©riode).
   if (bulletinWsExceljs) {
-    // ⚠ Agrandir la largeur du bulletin pour qu'il remplisse TOUTE la page A4 portrait
+    // âš  Agrandir la largeur du bulletin pour qu'il remplisse TOUTE la page A4 portrait
     // tout en restant sur UNE SEULE page.
     //
     // Calcul: A4 ratio W/H = 8.27/11.69 = 0.707
-    // Template naturel: 141.68 units (10.33 in) x 1185 pts (16.45 in) → ratio = 0.628
+    // Template naturel: 141.68 units (10.33 in) x 1185 pts (16.45 in) â†’ ratio = 0.628
     // Pour que fit-to-page remplisse 100% largeur ET hauteur, il faut ratio = 0.707.
-    // Avec height ≈ 16.88 in (après ajustements), width doit être = 11.94 in = 164 units.
-    // Soit col A += 22 units (32.71 → 54.71).
-    // À l'échelle 69%: width = 11.94 * 0.69 = 8.24 in (99.6% A4), height = 16.88 * 0.69 = 11.65 in (99.7% A4)
+    // Avec height â‰ˆ 16.88 in (aprÃ¨s ajustements), width doit Ãªtre = 11.94 in = 164 units.
+    // Soit col A += 22 units (32.71 â†’ 54.71).
+    // Ã€ l'Ã©chelle 69%: width = 11.94 * 0.69 = 8.24 in (99.6% A4), height = 16.88 * 0.69 = 11.65 in (99.7% A4)
     const currentColA = bulletinWsExceljs.getColumn(1).width || 32.71
     bulletinWsExceljs.getColumn(1).width = currentColA + 22.0
-    console.log(`[BULLETIN_RENDER] Colonne A élargie: ${currentColA} → ${currentColA + 22.0} (pour remplir largeur A4 à 100%)`)
+    console.log(`[BULLETIN_RENDER] Colonne A Ã©largie: ${currentColA} â†’ ${currentColA + 22.0} (pour remplir largeur A4 Ã  100%)`)
 
-    // ⚠ Fixer la hauteur de la ligne 65 (vide entre SIGNATURE et RESULTAT FINAL).
-    // Dans le template, row 65 a height=5.25 (trop petit). On la met à 15.95 (même que row 64).
+    // âš  Fixer la hauteur de la ligne 65 (vide entre SIGNATURE et RESULTAT FINAL).
+    // Dans le template, row 65 a height=5.25 (trop petit). On la met Ã  15.95 (mÃªme que row 64).
     const row64Height = bulletinWsExceljs.getRow(64).height || 15.95
     bulletinWsExceljs.getRow(65).height = row64Height
-    console.log(`[BULLETIN_RENDER] Row 65 height fixée à ${row64Height} (même que row 64)`)
+    console.log(`[BULLETIN_RENDER] Row 65 height fixÃ©e Ã  ${row64Height} (mÃªme que row 64)`)
 
-    // ⚠ Augmenter légèrement la hauteur du footer (row 70) pour équilibrer les proportions.
+    // âš  Augmenter lÃ©gÃ¨rement la hauteur du footer (row 70) pour Ã©quilibrer les proportions.
     const currentFooterHeight = bulletinWsExceljs.getRow(70).height || 90
     bulletinWsExceljs.getRow(70).height = currentFooterHeight + 20
-    console.log(`[BULLETIN_RENDER] Row 70 (footer) height: ${currentFooterHeight} → ${currentFooterHeight + 20}`)
+    console.log(`[BULLETIN_RENDER] Row 70 (footer) height: ${currentFooterHeight} â†’ ${currentFooterHeight + 20}`)
 
     await fillBulletinSheetDirectly(
       bulletinWsExceljs,
@@ -2563,12 +2563,12 @@ export async function renderBulletinFromTemplate(params: {
       level,
     )
 
-    // ⚠ Définir les hauteurs de lignes APRÈS fillBulletinSheetDirectly
-    // pour qu'elles ne soient pas écrasées par le traitement.
-    // APPLICATION, CONDUITE, SIGNATURE doivent avoir la MÊME hauteur que MAXIMA GENERAUX.
+    // âš  DÃ©finir les hauteurs de lignes APRÃˆS fillBulletinSheetDirectly
+    // pour qu'elles ne soient pas Ã©crasÃ©es par le traitement.
+    // APPLICATION, CONDUITE, SIGNATURE doivent avoir la MÃŠME hauteur que MAXIMA GENERAUX.
     
     // Trouver dynamiquement les rows MAXIMA, TOTAUX, POURCETAGE, PLACE, APPLICATION, CONDUITE, SIGNATURE, FOOTER
-    // ⚠ IMPORTANT : footerRow = -1 par défaut (pas de footer si non trouvé)
+    // âš  IMPORTANT : footerRow = -1 par dÃ©faut (pas de footer si non trouvÃ©)
     let maximaRow = 46, totauxRow = 47, pourcetageRow = 48, placeRow = 49, applicationRow = 50, conduiteRow = -1, signatureRow = -1, footerRow = -1
     for (let r = 40; r <= Math.max(bulletinWsExceljs.rowCount, 62); r++) {
       const aVal = bulletinWsExceljs.getRow(r).getCell(1).value
@@ -2589,9 +2589,9 @@ export async function renderBulletinFromTemplate(params: {
       if (upper === 'CONDUITE') conduiteRow = r
       if (upper === 'SIGNATURE') signatureRow = r
       if (
-        upper.includes('ÉLÈVE PASSE') ||
+        upper.includes('Ã‰LÃˆVE PASSE') ||
         upper.includes('ELEVE PASSE') ||
-        upper.includes('CLASSE SUPÉRIEURE') ||
+        upper.includes('CLASSE SUPÃ‰RIEURE') ||
         upper.includes('CLASSE SUPERIEURE') ||
         upper.includes('BULLETIN EST SANS VALEUR') ||
         upper.includes('BIFFER LA MENTION') ||
@@ -2603,9 +2603,9 @@ export async function renderBulletinFromTemplate(params: {
       }
     }
 
-    console.log(`[BULLETIN_RENDER] Rows trouvés: MAXIMA=${maximaRow}, TOTAUX=${totauxRow}, POURC=${pourcetageRow}, PLACE=${placeRow}, APP=${applicationRow}, COND=${conduiteRow}, SIGN=${signatureRow}, FOOTER=${footerRow}`)
+    console.log(`[BULLETIN_RENDER] Rows trouvÃ©s: MAXIMA=${maximaRow}, TOTAUX=${totauxRow}, POURC=${pourcetageRow}, PLACE=${placeRow}, APP=${applicationRow}, COND=${conduiteRow}, SIGN=${signatureRow}, FOOTER=${footerRow}`)
 
-    // Hauteur des lignes de données (11 à MAXIMA) — 16
+    // Hauteur des lignes de donnÃ©es (11 Ã  MAXIMA) â€” 16
     for (let r = 11; r <= maximaRow; r++) {
       bulletinWsExceljs.getRow(r).height = 16
     }
@@ -2632,20 +2632,20 @@ export async function renderBulletinFromTemplate(params: {
       }
     }
 
-    // ⚠ Détecter la ligne du pied de page (footer).
-    // On cherche d'abord une ligne avec du texte long ("L'élève", "passe", etc.)
-    // APRÈS SIGNATURE. Si on la trouve, on l'utilise comme actualFooterRow.
+    // âš  DÃ©tecter la ligne du pied de page (footer).
+    // On cherche d'abord une ligne avec du texte long ("L'Ã©lÃ¨ve", "passe", etc.)
+    // APRÃˆS SIGNATURE. Si on la trouve, on l'utilise comme actualFooterRow.
     // Sinon, fallback sur signatureRow + 1.
     let actualFooterRow = -1
     if (signatureRow > 0) {
-      // Chercher la ligne du footer (texte long contenant "élève", "passe", "classe")
+      // Chercher la ligne du footer (texte long contenant "Ã©lÃ¨ve", "passe", "classe")
       for (let r = signatureRow + 1; r <= Math.min(signatureRow + 10, bulletinWsExceljs.rowCount); r++) {
         const val = bulletinWsExceljs.getRow(r).getCell(1).value
         if (val) {
           let s = ''
           if (typeof val === 'object' && 'result' in val) s = String((val as { result?: unknown }).result ?? '')
           else s = String(val)
-          if (s.length > 20 && (s.toLowerCase().includes('élève') || s.toLowerCase().includes('eleve') ||
+          if (s.length > 20 && (s.toLowerCase().includes('Ã©lÃ¨ve') || s.toLowerCase().includes('eleve') ||
               s.toLowerCase().includes('passe') || s.toLowerCase().includes('classe') ||
               s.toLowerCase().includes('bulletin'))) {
             actualFooterRow = r
@@ -2654,7 +2654,7 @@ export async function renderBulletinFromTemplate(params: {
         }
       }
     }
-    // Fallback: si pas trouvé, utiliser signatureRow + 1
+    // Fallback: si pas trouvÃ©, utiliser signatureRow + 1
     if (actualFooterRow < 0) {
       actualFooterRow = signatureRow > 0 ? signatureRow + 1 : footerRow
     }
@@ -2679,14 +2679,14 @@ export async function renderBulletinFromTemplate(params: {
       const footerCell = targetRow.getCell(1)
 
       const defaultFooterText =
-        "\n- L'élève passe dans la classe supérieure (1)\n" +
-        "- L'élève double la classe (1)                                                                                                                                       Fait à...................................., le......./........20......\n\n" +
+        "\n- L'Ã©lÃ¨ve passe dans la classe supÃ©rieure (1)\n" +
+        "- L'Ã©lÃ¨ve double la classe (1)                                                                                                                                       Fait Ã ...................................., le......./........20......\n\n" +
         "                                                                                                                                                                                                     LE CHEF D'ETABLISSEMENT                                                                                                                                     \n" +
         "                                                                    \n" +
         "                                                                                                                                                                                                           NOM & SIGNATURE\n" +
         "                                                                                                                        SCEAU DE L'ECOLE\n\n" +
         "(1) Biffer la mention inutile\n" +
-        "NOTE IMPORTANTE : Le bulletin est sans valeur s'il est raturé ou surchargé"
+        "NOTE IMPORTANTE : Le bulletin est sans valeur s'il est raturÃ© ou surchargÃ©"
 
       const currentValStr =
         typeof footerCell.value === 'string'
@@ -2696,7 +2696,7 @@ export async function renderBulletinFromTemplate(params: {
             : ''
 
       const isAlreadyValidFooter =
-        currentValStr.includes('classe supérieure') ||
+        currentValStr.includes('classe supÃ©rieure') ||
         currentValStr.includes('CHEF D') ||
         currentValStr.includes('NOTE IMPORTANTE')
 
@@ -2708,7 +2708,7 @@ export async function renderBulletinFromTemplate(params: {
       try {
         bulletinWsExceljs.unMergeCells(mergeRange)
       } catch {
-        // Ignorer si non fusionnée
+        // Ignorer si non fusionnÃ©e
       }
       bulletinWsExceljs.mergeCells(mergeRange)
 
@@ -2723,12 +2723,12 @@ export async function renderBulletinFromTemplate(params: {
         wrapText: true,
       }
       const origHeight = targetRow.height
-      // ⚠ Réduire la hauteur du footer pour aider à tenir sur une seule page.
-      // Avant : 150 pts minimum. Maintenant : 90 pts (suffit pour 3 lignes wrappées).
+      // âš  RÃ©duire la hauteur du footer pour aider Ã  tenir sur une seule page.
+      // Avant : 150 pts minimum. Maintenant : 90 pts (suffit pour 3 lignes wrappÃ©es).
       targetRow.height = origHeight && origHeight >= 80 ? Math.min(origHeight, 110) : 90
 
       // Appliquer le quadrillage complet (haut, bas, gauche, droite) sur la zone du bas
-      // (de APPLICATION/CONDUITE/SIGNATURE jusqu'à actualFooterRow, colonnes A à V)
+      // (de APPLICATION/CONDUITE/SIGNATURE jusqu'Ã  actualFooterRow, colonnes A Ã  V)
       const gridStartRow = applicationRow > 0 ? applicationRow : (signatureRow > 0 ? signatureRow : actualFooterRow)
       const thinSide = { style: 'thin' as const, color: { argb: 'FF000000' } }
       for (let r = gridStartRow; r <= actualFooterRow; r++) {
@@ -2744,7 +2744,7 @@ export async function renderBulletinFromTemplate(params: {
           }
         }
       }
-      // Garantir explicitement la bordure droite sur la dernière colonne V (col 22) et la bordure basse sur tout A:V de la ligne du pied de page
+      // Garantir explicitement la bordure droite sur la derniÃ¨re colonne V (col 22) et la bordure basse sur tout A:V de la ligne du pied de page
       for (let c = 1; c <= 22; c++) {
         const botCell = targetRow.getCell(c)
         const b = botCell.border || {}
@@ -2766,11 +2766,11 @@ export async function renderBulletinFromTemplate(params: {
         }
       }
 
-      // Vider toute ligne résiduelle située APRÈS le pied de page (ex: row 60)
-      // ⚠ SAUF le petit tableau RESULTAT FINAL (MOYENNE ECOLE, TENAFEP, TOTAL)
-      // qui se trouve après le pied de page et ne doit pas être effacé.
+      // Vider toute ligne rÃ©siduelle situÃ©e APRÃˆS le pied de page (ex: row 60)
+      // âš  SAUF le petit tableau RESULTAT FINAL (MOYENNE ECOLE, TENAFEP, TOTAL)
+      // qui se trouve aprÃ¨s le pied de page et ne doit pas Ãªtre effacÃ©.
       for (let r = actualFooterRow + 1; r <= bulletinWsExceljs.rowCount; r++) {
-        // Vérifier si cette ligne fait partie du petit tableau
+        // VÃ©rifier si cette ligne fait partie du petit tableau
         const aVal = bulletinWsExceljs.getRow(r).getCell(1).value
         let aStr = ''
         if (aVal) {
@@ -2780,7 +2780,7 @@ export async function renderBulletinFromTemplate(params: {
         const upper = aStr.toUpperCase().trim()
         const isPetitTableau = upper.includes('RESULTAT') || upper.includes('MOYENNE') || upper === 'TOTAL' || upper.includes('POINT OBT')
         if (isPetitTableau) {
-          console.log(`[BULLETIN_RENDER] Préservé petit tableau row ${r}: ${aStr.substring(0, 30)}`)
+          console.log(`[BULLETIN_RENDER] PrÃ©servÃ© petit tableau row ${r}: ${aStr.substring(0, 30)}`)
           continue // Ne pas effacer cette ligne
         }
         for (let c = 1; c <= 22; c++) {
@@ -2790,7 +2790,7 @@ export async function renderBulletinFromTemplate(params: {
         bulletinWsExceljs.getRow(r).height = 16
       }
 
-      // ⚠ Étendre la zone d'impression pour inclure le petit tableau s'il existe
+      // âš  Ã‰tendre la zone d'impression pour inclure le petit tableau s'il existe
       let lastPrintRow = actualFooterRow
       for (let r = actualFooterRow + 1; r <= bulletinWsExceljs.rowCount; r++) {
         const aVal = bulletinWsExceljs.getRow(r).getCell(1).value
@@ -2815,16 +2815,16 @@ export async function renderBulletinFromTemplate(params: {
       }
       bulletinWsExceljs.pageSetup.printArea = `A1:V${lastPrintRow}`
 
-      console.log(`[BULLETIN_RENDER] Pied de page et bordures appliqués à row ${actualFooterRow} (plage A${actualFooterRow}:V${actualFooterRow})`)
+      console.log(`[BULLETIN_RENDER] Pied de page et bordures appliquÃ©s Ã  row ${actualFooterRow} (plage A${actualFooterRow}:V${actualFooterRow})`)
     }
 
-    console.log(`[BULLETIN_RENDER] Hauteurs définies: APPLICATION=${16}, CONDUITE=${16}, SIGNATURE=${16}`)
+    console.log(`[BULLETIN_RENDER] Hauteurs dÃ©finies: APPLICATION=${16}, CONDUITE=${16}, SIGNATURE=${16}`)
 
-    // ⚠ RÉÉCRIRE l'en-tête APRÈS fillBulletinSheetDirectly pour garantir
-    // que VILLE, COMMUNE, ÉCOLE, CODE, NOM, DATE DE NAISSANCE, CLASSE, SEXE, N° PERM
-    // ne soient pas écrasés par le nettoyage ou le recalcul des formules.
-    // Toutes les étiquettes en MAJUSCULES.
-    // ⚠ IMPORTANT : Redéfinir les variables ici car elles étaient dans un bloc précédent.
+    // âš  RÃ‰Ã‰CRIRE l'en-tÃªte APRÃˆS fillBulletinSheetDirectly pour garantir
+    // que VILLE, COMMUNE, Ã‰COLE, CODE, NOM, DATE DE NAISSANCE, CLASSE, SEXE, NÂ° PERM
+    // ne soient pas Ã©crasÃ©s par le nettoyage ou le recalcul des formules.
+    // Toutes les Ã©tiquettes en MAJUSCULES.
+    // âš  IMPORTANT : RedÃ©finir les variables ici car elles Ã©taient dans un bloc prÃ©cÃ©dent.
     const sAny2 = student as unknown as Record<string, unknown>
     const ville2 = (sAny2.ville as string) || ''
     const commune2 = (sAny2.commune as string) || ''
@@ -2832,7 +2832,7 @@ export async function renderBulletinFromTemplate(params: {
     const numeroPerm2 = (sAny2.numeroPerm as string) || ''
     const studentNameUpper = `${student.lastName || ''} ${student.firstName || ''}`.trim().toUpperCase()
     
-    // I3 = NOM de l'élève (MAJUSCULES)
+    // I3 = NOM de l'Ã©lÃ¨ve (MAJUSCULES)
     bulletinWsExceljs.getCell('I3').value = studentNameUpper
     
     // Row 3: VILLE (gauche) | NOM (droite)
@@ -2866,8 +2866,8 @@ export async function renderBulletinFromTemplate(params: {
       dCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1, wrapText: false }
     }
 
-    // Row 5: ÉCOLE (gauche) | CLASSE (droite) | SEXE (Q5)
-    // ⚠ Utiliser le nom de l'institution depuis la DB (pas "C.S EXCEL" du template)
+    // Row 5: Ã‰COLE (gauche) | CLASSE (droite) | SEXE (Q5)
+    // âš  Utiliser le nom de l'institution depuis la DB (pas "C.S EXCEL" du template)
     let institutionName2 = ''
     try {
       const inst2 = await db.institution.findUnique({
@@ -2878,7 +2878,7 @@ export async function renderBulletinFromTemplate(params: {
     } catch { institutionName2 = '' }
     if (institutionName2) {
       const eCell = bulletinWsExceljs.getRow(5).getCell(1)
-      eCell.value = `ÉCOLE : ${institutionName2}`
+      eCell.value = `Ã‰COLE : ${institutionName2}`
       eCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1, wrapText: false }
     } else {
       // Fallback : utiliser la valeur du template
@@ -2889,9 +2889,9 @@ export async function renderBulletinFromTemplate(params: {
         else if (typeof ecoleVal2 === 'string') ecoleStr2 = ecoleVal2
         else ecoleStr2 = String(ecoleVal2)
       }
-      if (ecoleStr2 && !ecoleStr2.toUpperCase().startsWith('ÉCOLE') && !ecoleStr2.toUpperCase().startsWith('ECOLE')) {
+      if (ecoleStr2 && !ecoleStr2.toUpperCase().startsWith('Ã‰COLE') && !ecoleStr2.toUpperCase().startsWith('ECOLE')) {
         const eCell = bulletinWsExceljs.getRow(5).getCell(1)
-        eCell.value = `ÉCOLE : ${ecoleStr2}`
+        eCell.value = `Ã‰COLE : ${ecoleStr2}`
         eCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1, wrapText: false }
       }
     }
@@ -2909,7 +2909,7 @@ export async function renderBulletinFromTemplate(params: {
       sCell.alignment = { horizontal: 'center', vertical: 'middle' }
     }
 
-    // Row 6: CODE (gauche) | N° PERM (droite)
+    // Row 6: CODE (gauche) | NÂ° PERM (droite)
     if (numeroEleve2) {
       const codeCell2 = bulletinWsExceljs.getRow(6).getCell(1)
       codeCell2.value = `CODE : ${numeroEleve2}`
@@ -2917,11 +2917,11 @@ export async function renderBulletinFromTemplate(params: {
     }
     if (numeroPerm2) {
       const permCell2 = bulletinWsExceljs.getRow(6).getCell(9)
-      permCell2.value = `N° PERM : ${numeroPerm2}`
+      permCell2.value = `NÂ° PERM : ${numeroPerm2}`
       permCell2.alignment = { horizontal: 'left', vertical: 'middle', indent: 1, wrapText: false }
     }
 
-    // Année scolaire dans row 7
+    // AnnÃ©e scolaire dans row 7
     const r7cell2 = bulletinWsExceljs.getRow(7).getCell(1)
     let r7val2: string
     if (r7cell2.value) {
@@ -2933,23 +2933,23 @@ export async function renderBulletinFromTemplate(params: {
     if (schoolYear && schoolYear.includes('-')) schoolYearStr2 = schoolYear.replace(/\s/g, '')
     else if (schoolYear && schoolYear.length === 4) { const y = parseInt(schoolYear); schoolYearStr2 = `${y}-${y + 1}` }
     else { const cy = new Date().getFullYear(); schoolYearStr2 = `${cy}-${cy + 1}` }
-    const updatedR7b = r7val2.replace(/20[….]+\s*-\s*20[….]+/g, schoolYearStr2)
+    const updatedR7b = r7val2.replace(/20[â€¦.]+\s*-\s*20[â€¦.]+/g, schoolYearStr2)
       .replace(/20\.{2,}\s*-\s*20\.{2,}/g, schoolYearStr2)
       .replace(/ANNEE SCOLAIRE\s*20[^\d]*-\s*20[^\d]*/g, `ANNEE SCOLAIRE ${schoolYearStr2}`)
     if (updatedR7b !== r7val2) {
       bulletinWsExceljs.getRow(7).getCell(1).value = updatedR7b
     }
 
-    console.log('[BULLETIN_RENDER] En-tête réécrit APRÈS fillBulletinSheetDirectly (VILLE, NOM, etc.)')
+    console.log('[BULLETIN_RENDER] En-tÃªte rÃ©Ã©crit APRÃˆS fillBulletinSheetDirectly (VILLE, NOM, etc.)')
   }
 
-  // 12f. Écrire le workbook modifié en buffer avec ExcelJS.
-  //      ExcelJS préserve les styles, bordures, fusions, largeurs de colonnes
-  //      du template original — contrairement à SheetJS qui les perd.
-  // ⚠ Fix FINAL: aligner tous les titres de domaine à GAUCHE.
+  // 12f. Ã‰crire le workbook modifiÃ© en buffer avec ExcelJS.
+  //      ExcelJS prÃ©serve les styles, bordures, fusions, largeurs de colonnes
+  //      du template original â€” contrairement Ã  SheetJS qui les perd.
+  // âš  Fix FINAL: aligner tous les titres de domaine Ã  GAUCHE.
   // Les titres "DOMAINE DES LANGUES", "DOMAINE DES MATHS", etc. sont dans
-  // des cellules fusionnées (A:V) avec alignement CENTER par défaut du template.
-  // On les passe à LEFT pour qu'ils s'affichent au début de la ligne.
+  // des cellules fusionnÃ©es (A:V) avec alignement CENTER par dÃ©faut du template.
+  // On les passe Ã  LEFT pour qu'ils s'affichent au dÃ©but de la ligne.
   if (bulletinWsExceljs) {
     bulletinWsExceljs.eachRow({ includeEmpty: true }, (row, rowNum) => {
       if (rowNum < 11) return
@@ -2968,12 +2968,12 @@ export async function renderBulletinFromTemplate(params: {
     })
   }
 
-  // ⚠ Style du petit tableau (RESULTAT FINAL) JUSTE AVANT d'écrire le buffer.
+  // âš  Style du petit tableau (RESULTAT FINAL) JUSTE AVANT d'Ã©crire le buffer.
   // - G{resultRow}:V{totalRow}: AUCUNE bordure (cellules vides sans cadre)
-  // - E{resultRow}:E{totalRow}: BORDURE EXTÉRIEURE (rectangle thin, noir)
-  // ⚠ La détection utilise une boucle TOP-DOWN pour trouver RESULTAT en premier,
-  // puis TOTAL en dessous. La boucle bottom-up précédente échouait car TOTAL
-  // (ligne 69) était rencontré avant RESULTAT (ligne 66).
+  // - E{resultRow}:E{totalRow}: BORDURE EXTÃ‰RIEURE (rectangle thin, noir)
+  // âš  La dÃ©tection utilise une boucle TOP-DOWN pour trouver RESULTAT en premier,
+  // puis TOTAL en dessous. La boucle bottom-up prÃ©cÃ©dente Ã©chouait car TOTAL
+  // (ligne 69) Ã©tait rencontrÃ© avant RESULTAT (ligne 66).
   if (bulletinWsExceljs) {
     let ptResultRow = -1, ptTotalRow = -1
     for (let r = 11; r <= bulletinWsExceljs.rowCount; r++) {
@@ -2987,19 +2987,19 @@ export async function renderBulletinFromTemplate(params: {
       if ((upper.includes('RESULTAT') || upper.includes('POINT OBT')) && ptResultRow < 0) {
         ptResultRow = r
       }
-      // Une fois RESULTAT trouvé, chercher TOTAL EN DESSOUS
+      // Une fois RESULTAT trouvÃ©, chercher TOTAL EN DESSOUS
       if (ptResultRow > 0 && r > ptResultRow && upper === 'TOTAL' && ptTotalRow < 0) {
         ptTotalRow = r
       }
     }
-    console.log(`[BULLETIN_RENDER] Détection petit tableau: RESULTAT=${ptResultRow}, TOTAL=${ptTotalRow}`)
+    console.log(`[BULLETIN_RENDER] DÃ©tection petit tableau: RESULTAT=${ptResultRow}, TOTAL=${ptTotalRow}`)
     if (ptResultRow > 0 && ptTotalRow > 0 && ptResultRow <= ptTotalRow) {
       const thinBorder = { style: 'thin' as const, color: { argb: 'FF000000' } }
 
-      // ⚠ ExcelJS bug workaround: les cellules adjacentes (ex: U et V) peuvent
-      // partager le même objet style. Modifier cell.border d'une cellule modifie
+      // âš  ExcelJS bug workaround: les cellules adjacentes (ex: U et V) peuvent
+      // partager le mÃªme objet style. Modifier cell.border d'une cellule modifie
       // aussi l'autre. Solution: cloner le style avant de set la border.
-      // cell.style = { ...cell.style } crée une copie superficielle qui casse le sharing.
+      // cell.style = { ...cell.style } crÃ©e une copie superficielle qui casse le sharing.
       const cloneStyle = (cell: ExcelJS.Cell) => {
         if (cell.style) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -3007,10 +3007,10 @@ export async function renderBulletinFromTemplate(params: {
         }
       }
 
-      // ⚠ Dé-fusionner E-F n'est plus nécessaire. Au contraire, on MERGE E-F.
-      // (L'utilisateur veut E66:F66, E67:F67, E68:F68, E69:F69 mergés et quadrillés.)
+      // âš  DÃ©-fusionner E-F n'est plus nÃ©cessaire. Au contraire, on MERGE E-F.
+      // (L'utilisateur veut E66:F66, E67:F67, E68:F68, E69:F69 mergÃ©s et quadrillÃ©s.)
 
-      // Étape 1: Cloner le style de chaque cellule qu'on va modifier (E, F, G-U, V)
+      // Ã‰tape 1: Cloner le style de chaque cellule qu'on va modifier (E, F, G-U, V)
       for (let r = ptResultRow; r <= ptTotalRow; r++) {
         cloneStyle(bulletinWsExceljs.getRow(r).getCell(5))   // E
         cloneStyle(bulletinWsExceljs.getRow(r).getCell(6))   // F
@@ -3020,7 +3020,7 @@ export async function renderBulletinFromTemplate(params: {
         cloneStyle(bulletinWsExceljs.getRow(r).getCell(22))  // V
       }
 
-      // Étape 2: G-U (cols 7-21): AUCUNE bordure
+      // Ã‰tape 2: G-U (cols 7-21): AUCUNE bordure
       for (let r = ptResultRow; r <= ptTotalRow; r++) {
         for (let c = 7; c <= 21; c++) {
           const cell = bulletinWsExceljs.getRow(r).getCell(c)
@@ -3033,7 +3033,7 @@ export async function renderBulletinFromTemplate(params: {
           }
         }
       }
-      // Étape 3: V (col 22): seulement la bordure droite (thin)
+      // Ã‰tape 3: V (col 22): seulement la bordure droite (thin)
       for (let r = ptResultRow; r <= ptTotalRow; r++) {
         const vCell = bulletinWsExceljs.getRow(r).getCell(22)
         vCell.value = null
@@ -3044,14 +3044,14 @@ export async function renderBulletinFromTemplate(params: {
           right: thinBorder,
         }
       }
-      // Étape 4: ⚠ MERGER E:F pour chaque ligne du petit tableau et appliquer QUADRILLE.
-      // L'utilisateur veut: E66:F66, E67:F67, E68:F68, E69:F69 mergés avec toutes les bordures.
-      // Chaque cellule mergée a: top=thin, bottom=thin, left=thin, right=thin (quadrille).
+      // Ã‰tape 4: âš  MERGER E:F pour chaque ligne du petit tableau et appliquer QUADRILLE.
+      // L'utilisateur veut: E66:F66, E67:F67, E68:F68, E69:F69 mergÃ©s avec toutes les bordures.
+      // Chaque cellule mergÃ©e a: top=thin, bottom=thin, left=thin, right=thin (quadrille).
       for (let r = ptResultRow; r <= ptTotalRow; r++) {
         // Merger E:F
         try {
           bulletinWsExceljs.mergeCells(`E${r}:F${r}`)
-        } catch { /* déjà mergé */ }
+        } catch { /* dÃ©jÃ  mergÃ© */ }
         // Appliquer quadrille sur E (master cell du merge)
         const eCell = bulletinWsExceljs.getRow(r).getCell(5)
         eCell.border = {
@@ -3060,7 +3060,7 @@ export async function renderBulletinFromTemplate(params: {
           left: thinBorder,
           right: thinBorder,
         }
-        // Appliquer quadrille sur F aussi (pour que la bordure droite du rectangle soit tracée)
+        // Appliquer quadrille sur F aussi (pour que la bordure droite du rectangle soit tracÃ©e)
         const fCell = bulletinWsExceljs.getRow(r).getCell(6)
         fCell.border = {
           top: thinBorder,
@@ -3069,9 +3069,9 @@ export async function renderBulletinFromTemplate(params: {
           right: thinBorder,
         }
       }
-      console.log(`[BULLETIN_RENDER] Petit tableau: E${ptResultRow}:F${ptTotalRow} mergé+quadrillé (toutes bordures), G${ptResultRow}:U${ptTotalRow} aucune bordure, V${ptResultRow}:V${ptTotalRow} bordure droite seulement`)
+      console.log(`[BULLETIN_RENDER] Petit tableau: E${ptResultRow}:F${ptTotalRow} mergÃ©+quadrillÃ© (toutes bordures), G${ptResultRow}:U${ptTotalRow} aucune bordure, V${ptResultRow}:V${ptTotalRow} bordure droite seulement`)
     } else {
-      console.log(`[BULLETIN_RENDER] Petit tableau NON détecté (RESULTAT=${ptResultRow}, TOTAL=${ptTotalRow}) — bordures non appliquées`)
+      console.log(`[BULLETIN_RENDER] Petit tableau NON dÃ©tectÃ© (RESULTAT=${ptResultRow}, TOTAL=${ptTotalRow}) â€” bordures non appliquÃ©es`)
     }
   }
 
@@ -3080,19 +3080,19 @@ export async function renderBulletinFromTemplate(params: {
     filename: 'bulletin.xlsx',
   })
 
-  // ⚠ Post-traitement du buffer xlsx pour ajouter <pageMargins> et printArea
-  // car ExcelJS ne les écrit pas correctement dans le XML (bug connu).
-  // On utilise JSZip (déjà dependency d'ExcelJS) pour modifier le XML directement.
+  // âš  Post-traitement du buffer xlsx pour ajouter <pageMargins> et printArea
+  // car ExcelJS ne les Ã©crit pas correctement dans le XML (bug connu).
+  // On utilise JSZip (dÃ©jÃ  dependency d'ExcelJS) pour modifier le XML directement.
   let postProcessedBuffer = Buffer.from(exceljsBuffer as ArrayBuffer)
   try {
     const JSZip = (await import('jszip')).default
     const zip = await JSZip.loadAsync(postProcessedBuffer)
-    // Trouver la feuille BULLETIN (généralement sheet1.xml)
+    // Trouver la feuille BULLETIN (gÃ©nÃ©ralement sheet1.xml)
     let bulletinSheetPath = 'xl/worksheets/sheet1.xml'
-    // Vérifier si sheet1.xml existe, sinon chercher le bon
+    // VÃ©rifier si sheet1.xml existe, sinon chercher le bon
     const sheetFiles = Object.keys(zip.files).filter(p => p.match(/^xl\/worksheets\/sheet\d+\.xml$/))
     if (sheetFiles.length > 0) {
-      // Chercher la feuille qui contient "BULLETIN" ou prendre la première
+      // Chercher la feuille qui contient "BULLETIN" ou prendre la premiÃ¨re
       for (const sf of sheetFiles) {
         const sfFile = zip.file(sf)
         if (!sfFile) continue
@@ -3103,8 +3103,8 @@ export async function renderBulletinFromTemplate(params: {
         }
       }
     }
-    // 1. ⚠ Remplacer/Ajouter <pageMargins> avec marges nulles + scale=69 pour remplir A4.
-    // Le template a déjà des marges (left=0.34, top=0.33) et scale=69.
+    // 1. âš  Remplacer/Ajouter <pageMargins> avec marges nulles + scale=69 pour remplir A4.
+    // Le template a dÃ©jÃ  des marges (left=0.34, top=0.33) et scale=69.
     // On remplace par marges nulles (pour remplir toute la page) et on garde scale=69.
     const sheetFileObj = zip.file(bulletinSheetPath)
     if (!sheetFileObj) throw new Error(`Feuille ${bulletinSheetPath} introuvable dans le xlsx`)
@@ -3125,49 +3125,74 @@ export async function renderBulletinFromTemplate(params: {
       )
       modified = true
     }
-    // S'assurer que scale=69 (ou ajouter si absent)
-    if (/scale="\d+"/.test(sheetXml)) {
-      const newXml = sheetXml.replace(/scale="\d+"/, 'scale="69"')
-      if (newXml !== sheetXml) { sheetXml = newXml; modified = true }
+    // ⚠ Ajuster à UNE seule page A4 (largeur ET hauteur).
+    // Ne pas combiner scale + fitToPage : Excel ignore l'ajustement si scale reste.
+    // Indispensable en 6e, où le petit tableau RESULTAT/TENAFEP allonge la feuille.
+    const beforeFit = sheetXml
+    // 1) Activer fitToPage dans <sheetPr>
+    if (/<pageSetUpPr[^>]*fitToPage=/.test(sheetXml)) {
+      sheetXml = sheetXml.replace(/(<pageSetUpPr[^>]*fitToPage=")[^"]*(")/, '$11$2')
+    } else if (sheetXml.includes('<pageSetUpPr')) {
+      sheetXml = sheetXml.replace(/<pageSetUpPr/, '<pageSetUpPr fitToPage="1"')
+    } else if (sheetXml.includes('<sheetPr')) {
+      sheetXml = sheetXml.replace(/(<sheetPr[^>]*>)/, '$1<pageSetUpPr fitToPage="1"/>')
     } else {
-      sheetXml = sheetXml.replace(/<pageSetup/, '<pageSetup scale="69"')
-      modified = true
+      sheetXml = sheetXml.replace(/(<worksheet[^>]*>)/, '$1<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>')
     }
+    // 2) pageSetup : A4 portrait, 1 page de large x 1 page de haut, sans scale
+    sheetXml = sheetXml.replace(/<pageSetup[^>]*\/>/, (tag) => {
+      let t = tag.replace(/\s(scale|fitToWidth|fitToHeight|paperSize|orientation)="[^"]*"/g, '')
+      return t.replace(/\/>$/, ' paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="1"/>')
+    })
+    if (sheetXml !== beforeFit) modified = true
     if (modified) {
       zip.file(bulletinSheetPath, sheetXml)
-      console.log(`[BULLETIN_RENDER] Post-traitement: marges nulles + scale=69 appliqués à ${bulletinSheetPath}`)
+      console.log(`[BULLETIN_RENDER] Post-traitement: marges nulles + fitToPage 1x1 A4 appliqués à ${bulletinSheetPath}`)
     }
     // 2. Ajouter printArea comme definedName dans workbook.xml
     const wbFileObj = zip.file('xl/workbook.xml')
     if (!wbFileObj) throw new Error('xl/workbook.xml introuvable dans le xlsx')
     const wbXml = await wbFileObj.async('string')
     if (!wbXml.includes('_xlnm.Print_Area')) {
-      const lastPrintRowForArea = bulletinWsExceljs ? bulletinWsExceljs.rowCount : 70
-      // ⚠ Utiliser $A$1 (littéral) — ne pas utiliser $1 qui est le groupe capturé par regex
+      // Dernière ligne réellement remplie (rowCount inclut les lignes vides
+      // du template après le pied de page, ce qui déborde sur une 2e page)
+      let lastPrintRowForArea = 70
+      if (bulletinWsExceljs) {
+        lastPrintRowForArea = 1
+        for (let r = bulletinWsExceljs.rowCount; r >= 1; r--) {
+          let hasValue = false
+          for (let c = 1; c <= 22; c++) {
+            const v = bulletinWsExceljs.getRow(r).getCell(c).value
+            if (v !== null && v !== undefined && String(typeof v === 'object' && 'result' in v ? (v as { result?: unknown }).result ?? '' : v).trim()) { hasValue = true; break }
+          }
+          if (hasValue) { lastPrintRowForArea = r; break }
+        }
+      }
+      // âš  Utiliser $A$1 (littÃ©ral) â€” ne pas utiliser $1 qui est le groupe capturÃ© par regex
       const printAreaValue = `'BULLETIN'!$A$1:$V$${lastPrintRowForArea}`
       const definedNamesXml = `<definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">${printAreaValue}</definedName></definedNames>`
-      // ⚠ Utiliser une fonction de remplacement au lieu d'une string pour éviter
-      // que $1 dans printAreaValue soit interprété comme le groupe capturé.
+      // âš  Utiliser une fonction de remplacement au lieu d'une string pour Ã©viter
+      // que $1 dans printAreaValue soit interprÃ©tÃ© comme le groupe capturÃ©.
       const newWbXml = wbXml.replace(/(<\/sheets>)/, (match) => match + definedNamesXml)
       if (newWbXml !== wbXml) {
         zip.file('xl/workbook.xml', newWbXml)
-        console.log(`[BULLETIN_RENDER] Post-traitement: printArea '${printAreaValue}' ajouté à workbook.xml`)
+        console.log(`[BULLETIN_RENDER] Post-traitement: printArea '${printAreaValue}' ajoutÃ© Ã  workbook.xml`)
       }
     }
     postProcessedBuffer = Buffer.from(await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }))
-    console.log('[BULLETIN_RENDER] Post-traitement XML terminé (pageMargins + printArea)')
+    console.log('[BULLETIN_RENDER] Post-traitement XML terminÃ© (pageMargins + printArea)')
   } catch (e) {
-    console.log('[BULLETIN_RENDER] Post-traitement XML échoué:', e instanceof Error ? e.message : e)
+    console.log('[BULLETIN_RENDER] Post-traitement XML Ã©chouÃ©:', e instanceof Error ? e.message : e)
   }
 
   const outBuffer = await addFullCalcOnLoad(postProcessedBuffer)
-  console.log('[BULLETIN_RENDER] addFullCalcOnLoad appliqué au buffer de sortie')
+  console.log('[BULLETIN_RENDER] addFullCalcOnLoad appliquÃ© au buffer de sortie')
   console.log('[BULLETIN_RENDER] Taille du buffer final:', outBuffer.length, 'octets (template original:', xlsxBuffer.length, 'octets)')
 
-  // ⚠ Extraire TOTAUX et MAXIMA directement depuis la feuille BULLETIN rendue.
-  // On lit le TOTAUX col V (22) et le MAXIMA col U (21) APRÈS que
-  // fillBulletinSheetDirectly a calculé les totaux — ce sont les MÊMES valeurs
-  // que celles affichées dans le bulletin visualisé/exporté.
+  // âš  Extraire TOTAUX et MAXIMA directement depuis la feuille BULLETIN rendue.
+  // On lit le TOTAUX col V (22) et le MAXIMA col U (21) APRÃˆS que
+  // fillBulletinSheetDirectly a calculÃ© les totaux â€” ce sont les MÃŠMES valeurs
+  // que celles affichÃ©es dans le bulletin visualisÃ©/exportÃ©.
   let annualTotal = 0
   let annualMax = 0
   if (bulletinWsExceljs) {
@@ -3225,3 +3250,4 @@ export async function renderBulletinFromTemplate(params: {
     annualMax,
   }
 }
+
