@@ -1937,6 +1937,18 @@ async function fillBulletinSheetDirectly(
  * Rend un bulletin rempli pour un élève à partir du template Excel
  * de sa promotion. Retourne le buffer xlsx modifié + métadonnées.
  */
+// ⚠ PORTABILITÉ IMPRESSION (toutes machines / OS / Offices / imprimantes) :
+// marges d'impression SÛRES (~6,35 mm / 0,25"). Les marges nulles de certains
+// templates font tomber la bordure extérieure et la dernière partie du
+// bulletin (signatures) dans la zone NON IMPRIMABLE des imprimantes sur
+// d'autres ordinateurs → bordure coupée, pied de page masqué. Ces marges sont
+// utilisées à la fois pour le budget « une page » et pour le XML final.
+const PRINT_MARGIN_IN = 0.25 // gauche / droite / haut / bas (pouces)
+// ⚠ header/footer ≤ 0.1" : des marges d'en-tête/pied proches de la marge de
+// page font que certains Offices réservent CET espace EN PLUS de la marge
+// haute/basse (→ la dernière ligne bascule en page 2). 0.1" reste dans la marge.
+const PRINT_HDRFTR_IN = 0.1 // en-tête / pied de page (pouces)
+
 export async function renderBulletinFromTemplate(params: {
   studentId: string
   classId?: string
@@ -2554,6 +2566,11 @@ export async function renderBulletinFromTemplate(params: {
   // l'ajustement « une page A4 » (portée FUNCTION pour être visible partout).
   const dataRowNumbers: number[] = []
   const BULLETIN_ROW_HEIGHT_FALLBACK = 15.5
+  // Échelle d'impression de SECOURS (sans fitToPage) : calculée par le bloc
+  // « une page » pour que la LARGEUR du bulletin (colonnes A..V) tienne dans
+  // la zone imprimable avec les marges sûres. Écrite dans le XML en plus de
+  // fitToPage 1×1 : les Offices qui ignorent fitToPage impriment sur 1 page.
+  let fallbackPrintScalePct: number | null = null
   if (bulletinWsExceljs) {
     // ⚠ Agrandir la largeur du bulletin pour qu'il remplisse TOUTE la page A4 portrait
     // tout en restant sur UNE SEULE page.
@@ -3125,16 +3142,46 @@ export async function renderBulletinFromTemplate(params: {
     // ======================================================================
     try {
       const A4_HEIGHT_PT = 841.89
-      // ⚠ Marges verticales NATIVES du template (le post-traitement XML ne les
-      // écrase plus : chaque niveau garde SA mise en page d'origine).
-      // Défauts Excel si le template n'en définit pas : top=0.75" / bottom=0.75".
-      const tplMargins = (bulletinWsExceljs.pageSetup as { margins?: { top?: number; bottom?: number } } | undefined)?.margins
-      const topMarginIn = tplMargins?.top ?? 0.75
-      const bottomMarginIn = tplMargins?.bottom ?? 0.75
-      const VERTICAL_MARGINS_IN = topMarginIn + bottomMarginIn
+      // ⚠ Marges verticales SÛRES (~6,35 mm), identiques à celles écrites dans
+      // le XML final : les marges nulles des templates faisaient tomber la
+      // bordure extérieure et la dernière partie du bulletin dans la zone NON
+      // IMPRIMABLE des imprimantes (bordure coupée, pied masqué sur d'autres
+      // machines / OS / Offices).
+      const VERTICAL_MARGINS_IN = PRINT_MARGIN_IN * 2
       const scalePct =
         Number((bulletinWsExceljs.pageSetup as { scale?: number } | undefined)?.scale) || 100
-      const budgetPt = (A4_HEIGHT_PT - VERTICAL_MARGINS_IN * 72) / (scalePct / 100)
+      // ⚠ LARGEUR — l'échelle native peut rendre le bulletin PLUS LARGE que la
+      // zone imprimable (avec les marges sûres) : la dernière colonne (V)
+      // bascule alors sur une 2e page horizontale (« dernière partie masquée »
+      // chez certains Offices). On calcule l'échelle qui fait tenir la largeur
+      // des colonnes A..V dans la zone imprimable, et on l'utilise comme
+      // échelle de secours écrite dans le XML (fitToPage reste prioritaire
+      // pour les Offices qui le supportent — Excel, LibreOffice, WPS).
+      const A4_WIDTH_PT = 595.28
+      const PRINT_COL_END = 22 // colonne V (dernière colonne de la zone d'impression)
+      let contentWidthPt = 0
+      for (let c = 1; c <= PRINT_COL_END; c++) {
+        const col = bulletinWsExceljs.getColumn(c)
+        if (col?.hidden) continue
+        // Largeur Excel (en « caractères ») → points : (caractères × 7 px + 5 px) × 0,75
+        const wChars = typeof col?.width === 'number' && col.width > 0 ? col.width : 8.43
+        contentWidthPt += (wChars * 7 + 5) * 0.75
+      }
+      const usableWidthPt = A4_WIDTH_PT - 2 * PRINT_MARGIN_IN * 72
+      // ×0,92 = marge de sécurité de 8% (les formules de conversion des
+      // largeurs Excel « caractères » → points sont approchées et dépendent
+      // de la police par défaut du classeur : sans cette marge, la dernière
+      // colonne peut déborder de quelques points → 2e page horizontale).
+      const widthFitPct = Math.floor((usableWidthPt / contentWidthPt) * 100 * 0.92)
+      const effectiveScalePct = Math.max(10, Math.min(scalePct, widthFitPct))
+      fallbackPrintScalePct = effectiveScalePct
+      // 0,985 = marge de sécurité de 1,5% : garantit que le bulletin tient sur
+      // une page même pour les Offices qui utilisent l'échelle au lieu de
+      // fitToPage (l'échelle de secours est écrite dans le XML pour eux).
+      const budgetPt = ((A4_HEIGHT_PT - VERTICAL_MARGINS_IN * 72) / (effectiveScalePct / 100)) * 0.985
+      if (effectiveScalePct < scalePct) {
+        console.log(`[1PAGE] Échelle de secours : ${scalePct}% → ${effectiveScalePct}% (largeur ${contentWidthPt.toFixed(0)} pt > zone imprimable ${usableWidthPt.toFixed(0)} pt)`)
+      }
 
       // Dernière ligne imprimée = printArea « A1:V{n} » ou dernière ligne du tableau
       let endRow = bulletinWsExceljs.rowCount
@@ -3148,7 +3195,7 @@ export async function renderBulletinFromTemplate(params: {
 
       let totalHt = 0
       for (let r = 1; r <= endRow; r++) totalHt += rowHt(r)
-      console.log(`[1PAGE] Budget A4 = ${budgetPt.toFixed(1)} pt | hauteur totale = ${totalHt.toFixed(1)} pt (rows 1→${endRow}, échelle ${scalePct}%)`)
+      console.log(`[1PAGE] Budget A4 = ${budgetPt.toFixed(1)} pt | hauteur totale = ${totalHt.toFixed(1)} pt (rows 1→${endRow}, échelle secours ${effectiveScalePct}%)`)
 
       if (totalHt > budgetPt) {
         // 1) Comprimer les lignes de données (celles pilotées par BULLETIN_ROW_HEIGHT)
@@ -3224,45 +3271,24 @@ export async function renderBulletinFromTemplate(params: {
         }
       }
     }
-    // 1. ⚠ Remplacer/Ajouter <pageMargins> avec marges nulles + scale=69 pour remplir A4.
-    // Le template a déjà des marges (left=0.34, top=0.33) et scale=69.
-    // On remplace par marges nulles (pour remplir toute la page) et on garde scale=69.
+    // 1. ⚠ <pageMargins> : marges SÛRES pour toutes les imprimantes (~6,35 mm).
+    // Les marges nulles des templates (0/0/0/0) faisaient tomber la bordure
+    // extérieure et la dernière partie du bulletin dans la zone NON IMPRIMABLE
+    // des imprimantes sur d'autres machines → bordure coupée, pied masqué.
+    // Ces marges sont cohérentes avec le budget « une page » calculé plus haut.
     const sheetFileObj = zip.file(bulletinSheetPath)
     if (!sheetFileObj) throw new Error(`Feuille ${bulletinSheetPath} introuvable dans le xlsx`)
     let sheetXml = await sheetFileObj.async('string')
     let modified = false
-    // <pageMargins> : ⚠ ÉCRIRE les marges NATIVES du template.
-    // ExcelJS les perd à l'écriture (il écrit 0.7/0.75 par défaut, même si le
-    // template avait 0) — chaque niveau est conçu pour SA largeur imprimable,
-    // il faut donc les réécrire explicitement depuis les valeurs parsées.
-    const tplMarginsPP = (bulletinWsExceljs?.pageSetup as
-      | { margins?: { left?: number; right?: number; top?: number; bottom?: number; header?: number; footer?: number } }
-      | undefined
-    )?.margins
-    if (tplMarginsPP && tplMarginsPP.top !== undefined && tplMarginsPP.bottom !== undefined) {
-      const lft = tplMarginsPP.left ?? 0.7
-      const rgt = tplMarginsPP.right ?? 0.7
-      const topM = tplMarginsPP.top ?? 0.75
-      const botM = tplMarginsPP.bottom ?? 0.75
-      const hdrM = tplMarginsPP.header ?? 0.3
-      const ftrM = tplMarginsPP.footer ?? 0.3
-      const marginsTag = `<pageMargins left="${lft}" right="${rgt}" top="${topM}" bottom="${botM}" header="${hdrM}" footer="${ftrM}"/>`
-      if (/<pageMargins/.test(sheetXml)) {
-        const nx = sheetXml.replace(/<pageMargins[^/]*\/>/, marginsTag)
-        if (nx !== sheetXml) { sheetXml = nx; modified = true }
-      } else {
-        const nx = sheetXml.replace(/<pageSetup/, `${marginsTag}<pageSetup`)
-        if (nx !== sheetXml) { sheetXml = nx; modified = true }
-      }
-      console.log(`[BULLETIN_RENDER] Post-traitement: marges natives réécrites (${lft}/${rgt}/${topM}/${botM})`)
-    } else if (!/<pageMargins/.test(sheetXml)) {
-      // Template sans marges définies → marges standard
-      sheetXml = sheetXml.replace(
-        /<pageSetup/,
-        '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup'
-      )
-      modified = true
+    const marginsTag = `<pageMargins left="${PRINT_MARGIN_IN}" right="${PRINT_MARGIN_IN}" top="${PRINT_MARGIN_IN}" bottom="${PRINT_MARGIN_IN}" header="${PRINT_HDRFTR_IN}" footer="${PRINT_HDRFTR_IN}"/>`
+    if (/<pageMargins/.test(sheetXml)) {
+      const nx = sheetXml.replace(/<pageMargins[^/]*\/>/, marginsTag)
+      if (nx !== sheetXml) { sheetXml = nx; modified = true }
+    } else {
+      const nx = sheetXml.replace(/<pageSetup/, `${marginsTag}<pageSetup`)
+      if (nx !== sheetXml) { sheetXml = nx; modified = true }
     }
+    console.log(`[BULLETIN_RENDER] Post-traitement: marges sûres ${PRINT_MARGIN_IN}" (~${Math.round(PRINT_MARGIN_IN * 25.4)} mm) appliquées`)
     // Une seule page A4 : fitToWidth/fitToHeight, sans scale
     // ⚠ fitToWidth/fitToHeight sont IGNORÉS par Excel/LibreOffice si le drapeau
     // <sheetPr><pageSetUpPr fitToPage="1"/></sheetPr> n'est pas présent. On
@@ -3285,18 +3311,28 @@ export async function renderBulletinFromTemplate(params: {
       if (nx !== sheetXml) { sheetXml = nx; modified = true }
     }
     if (sheetXml.includes('<pageSetup')) {
+      // ⚠ PORTABILITÉ : fitToWidth/fitToHeight=1 (avec le drapeau fitToPage)
+      // est le mécanisme principal (Excel/LibreOffice/WPS ajustent sur 1 page).
+      // En PLUS, on écrit l'échelle de secours calculée (fit à la largeur A..V
+      // dans la zone imprimable) : les Offices qui ignoreraient fitToPage
+      // utilisent cette échelle → le bulletin tient AUSSI sur 1 page par eux.
       const nx = sheetXml.replace(/<pageSetup([^>]*)\/>/, (_m, attrs: string) => {
-        const a = attrs.replace(/\s+scale="[^"]*"/g, '').replace(/\s+fitToWidth="[^"]*"/g, '')
+        let a = attrs.replace(/\s+fitToWidth="[^"]*"/g, '')
           .replace(/\s+fitToHeight="[^"]*"/g, '').replace(/\s+paperSize="[^"]*"/g, '')
           .replace(/\s+orientation="[^"]*"/g, '')
-        return `<pageSetup${a} paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="1"/>`
+        let extra = ' paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="1"'
+        if (fallbackPrintScalePct) {
+          a = a.replace(/\s+scale="[^"]*"/g, '')
+          extra += ` scale="${fallbackPrintScalePct}"`
+        }
+        return `<pageSetup${a}${extra}/>`
       })
       if (nx !== sheetXml) { sheetXml = nx; modified = true }
     }
     
     if (modified) {
       zip.file(bulletinSheetPath, sheetXml)
-      console.log(`[BULLETIN_RENDER] Post-traitement: marges nulles + scale=69 appliqués à ${bulletinSheetPath}`)
+      console.log(`[BULLETIN_RENDER] Post-traitement: marges sûres + fitToPage 1×1 + échelle de secours appliqués à ${bulletinSheetPath}`)
     }
     // 2. Ajouter printArea comme definedName dans workbook.xml
     const wbFileObj = zip.file('xl/workbook.xml')
@@ -3313,6 +3349,41 @@ export async function renderBulletinFromTemplate(params: {
       if (newWbXml !== wbXml) {
         zip.file('xl/workbook.xml', newWbXml)
         console.log(`[BULLETIN_RENDER] Post-traitement: printArea '${printAreaValue}' ajouté à workbook.xml`)
+      }
+    }
+    // 3. ⚠ PORTABILITÉ : à l'ouverture du fichier, activer la feuille BULLETIN
+    //    et MASQUER les feuilles techniques (LISTE, Feuil1…). Sans cela, le
+    //    fichier s'ouvre sur LISTE (des dizaines de pages à l'impression) sur
+    //    d'autres machines → « le bulletin ne s'affiche pas sur une seule page ».
+    {
+      const wbXmlCur = (await zip.file('xl/workbook.xml')?.async('string')) || ''
+      if (wbXmlCur) {
+        let wbNew = wbXmlCur
+        const sheetTags = wbNew.match(/<sheet\b[^>]*\/>/g) || []
+        // Index de la feuille BULLETIN dans l'ordre des <sheet> de workbook.xml
+        const bulletinIdx = sheetTags.findIndex((t) => /name="[^"]*BULLETIN[^"]*"/i.test(t))
+        if (bulletinIdx >= 0 && sheetTags.length > 1) {
+          // a) Masquer toutes les feuilles sauf BULLETIN (au moins une doit
+          //    rester visible ; l'aperçu in-app lit la feuille par son nom,
+          //    le masquage ne le gêne pas)
+          sheetTags.forEach((tag, i) => {
+            if (i === bulletinIdx) return
+            const hiddenTag = /state="[^"]*"/.test(tag)
+              ? tag.replace(/state="[^"]*"/, 'state="hidden"')
+              : tag.replace(/\/>$/, ' state="hidden"/>')
+            wbNew = wbNew.replace(tag, hiddenTag)
+          })
+          // b) Activer la feuille BULLETIN à l'ouverture (activeTab)
+          if (/activeTab="\d+"/.test(wbNew)) {
+            wbNew = wbNew.replace(/activeTab="\d+"/, `activeTab="${bulletinIdx}"`)
+          } else if (/<workbookView\b[^>]*\/>/.test(wbNew)) {
+            wbNew = wbNew.replace(/<workbookView\b([^>]*)\/>/, `<workbookView$1 activeTab="${bulletinIdx}"/>`)
+          }
+          if (wbNew !== wbXmlCur) {
+            zip.file('xl/workbook.xml', wbNew)
+            console.log(`[BULLETIN_RENDER] Post-traitement: feuille BULLETIN active (index ${bulletinIdx}), ${sheetTags.length - 1} feuille(s) technique(s) masquée(s)`)
+          }
+        }
       }
     }
     postProcessedBuffer = Buffer.from(await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }))
