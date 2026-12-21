@@ -2550,6 +2550,10 @@ export async function renderBulletinFromTemplate(params: {
   //       de l'élève, les PTS OBT calculés, les sous-totaux et le rang.
   //       On ne depend plus des VLOOKUP — on remplit chaque ligne du BULLETIN
   //       ligne par ligne, en respectant la sélection (trimestre/période).
+  // ⚠ Lignes de données pilotées par BULLETIN_ROW_HEIGHT — collectées pour
+  // l'ajustement « une page A4 » (portée FUNCTION pour être visible partout).
+  const dataRowNumbers: number[] = []
+  const BULLETIN_ROW_HEIGHT_FALLBACK = 15.5
   if (bulletinWsExceljs) {
     // ⚠ Agrandir la largeur du bulletin pour qu'il remplisse TOUTE la page A4 portrait
     // tout en restant sur UNE SEULE page.
@@ -2562,15 +2566,14 @@ export async function renderBulletinFromTemplate(params: {
     // À l'échelle 69%: width = 11.94 * 0.69 = 8.24 in (99.6% A4), height = 16.88 * 0.69 = 11.65 in (99.7% A4)
 
     // ⚠ Fixer la hauteur de la ligne 65 (vide entre SIGNATURE et RESULTAT FINAL).
-    // Dans le template, row 65 a height=5.25 (trop petit). On la met à 15.95 (même que row 64).
-    const row64Height = bulletinWsExceljs.getRow(64).height || 15.95
-    bulletinWsExceljs.getRow(65).height = row64Height
-    console.log(`[BULLETIN_RENDER] Row 65 height fixée à ${row64Height} (même que row 64)`)
+    // Dans le template, row 65 a height=5.25 (trop petit). On la met à 15
+    // (légèrement compressée pour que le bulletin tienne sur UNE SEULE page A4,
+    // sans toucher à la largeur qui remplit déjà la page).
+    bulletinWsExceljs.getRow(65).height = 15
+    console.log(`[BULLETIN_RENDER] Row 65 height fixée à 15`)
 
-    // ⚠ Augmenter légèrement la hauteur du footer (row 70) pour équilibrer les proportions.
-    const currentFooterHeight = bulletinWsExceljs.getRow(70).height || 90
-    bulletinWsExceljs.getRow(70).height = currentFooterHeight + 20
-    console.log(`[BULLETIN_RENDER] Row 70 (footer) height: ${currentFooterHeight} → ${currentFooterHeight + 20}`)
+    // ⚠ Le footer (row 70) est plafonné plus bas (cap 100) pour tenir sur UNE page —
+    // on n'augmente PLUS sa hauteur de +20 pts.
 
     await fillBulletinSheetDirectly(
       bulletinWsExceljs,
@@ -2626,27 +2629,41 @@ export async function renderBulletinFromTemplate(params: {
 
     console.log(`[BULLETIN_RENDER] Rows trouvés: MAXIMA=${maximaRow}, TOTAUX=${totauxRow}, POURC=${pourcetageRow}, PLACE=${placeRow}, APP=${applicationRow}, COND=${conduiteRow}, SIGN=${signatureRow}, FOOTER=${footerRow}`)
 
-    // Hauteur des lignes de données (11 à MAXIMA) — 16
+    // ⚠ Hauteur des lignes de données : 15.5 pt (au lieu de 16) pour que le bulletin
+    // complet tienne sur UNE SEULE page A4, SANS réduire la largeur
+    // (la largeur remplissant déjà ~100% de la page A4 reste strictement inchangée).
+    // ⚠ GÉNÉRALISATION : le budget A4 dépend du niveau (nombre de lignes de données),
+    // donc un ajustement automatique est fait plus bas (« tenir sur une page A4 »)
+    // qui compresse ces lignes davantage si nécessaire — TOUS les niveaux tiennent
+    // ainsi sur une page, avec exactement la même largeur.
+    const BULLETIN_ROW_HEIGHT = 15.5
+
+    // Hauteur des lignes de données (11 à MAXIMA) — 15.5
     for (let r = 11; r <= maximaRow; r++) {
-      bulletinWsExceljs.getRow(r).height = 16
+      bulletinWsExceljs.getRow(r).height = BULLETIN_ROW_HEIGHT
+      dataRowNumbers.push(r)
     }
     for (let r = maximaRow + 1; r < applicationRow; r++) {
-      bulletinWsExceljs.getRow(r).height = 16
+      bulletinWsExceljs.getRow(r).height = BULLETIN_ROW_HEIGHT
+      dataRowNumbers.push(r)
     }
-    bulletinWsExceljs.getRow(applicationRow).height = 16
+    bulletinWsExceljs.getRow(applicationRow).height = BULLETIN_ROW_HEIGHT
+    dataRowNumbers.push(applicationRow)
     for (let c = 2; c <= 22; c++) {
       const cell = bulletinWsExceljs.getRow(applicationRow).getCell(c)
       if (cell.value !== null && cell.value !== undefined) cell.value = null
     }
     if (conduiteRow > 0) {
-      bulletinWsExceljs.getRow(conduiteRow).height = 16
+      bulletinWsExceljs.getRow(conduiteRow).height = BULLETIN_ROW_HEIGHT
+      dataRowNumbers.push(conduiteRow)
       for (let c = 2; c <= 22; c++) {
         const cell = bulletinWsExceljs.getRow(conduiteRow).getCell(c)
         if (cell.value !== null && cell.value !== undefined) cell.value = null
       }
     }
     if (signatureRow > 0) {
-      bulletinWsExceljs.getRow(signatureRow).height = 16
+      bulletinWsExceljs.getRow(signatureRow).height = BULLETIN_ROW_HEIGHT
+      dataRowNumbers.push(signatureRow)
       for (let c = 2; c <= 22; c++) {
         const cell = bulletinWsExceljs.getRow(signatureRow).getCell(c)
         if (cell.value !== null && cell.value !== undefined) cell.value = null
@@ -2746,7 +2763,7 @@ export async function renderBulletinFromTemplate(params: {
       const origHeight = targetRow.height
       // ⚠ Réduire la hauteur du footer pour aider à tenir sur une seule page.
       // Avant : 150 pts minimum. Maintenant : 90 pts (suffit pour 3 lignes wrappées).
-      targetRow.height = origHeight && origHeight >= 80 ? Math.min(origHeight, 110) : 90
+      targetRow.height = origHeight && origHeight >= 80 ? Math.min(origHeight, 100) : 90
 
       // Appliquer le quadrillage complet (haut, bas, gauche, droite) sur la zone du bas
       // (de APPLICATION/CONDUITE/SIGNATURE jusqu'à actualFooterRow, colonnes A à V)
@@ -2808,7 +2825,8 @@ export async function renderBulletinFromTemplate(params: {
           const cell = bulletinWsExceljs.getRow(r).getCell(c)
           if (cell.value !== null && cell.value !== undefined) cell.value = null
         }
-        bulletinWsExceljs.getRow(r).height = 16
+        bulletinWsExceljs.getRow(r).height = BULLETIN_ROW_HEIGHT
+        dataRowNumbers.push(r)
       }
 
       // ⚠ Étendre la zone d'impression pour inclure le petit tableau s'il existe
@@ -2839,7 +2857,7 @@ export async function renderBulletinFromTemplate(params: {
       console.log(`[BULLETIN_RENDER] Pied de page et bordures appliqués à row ${actualFooterRow} (plage A${actualFooterRow}:V${actualFooterRow})`)
     }
 
-    console.log(`[BULLETIN_RENDER] Hauteurs définies: APPLICATION=${16}, CONDUITE=${16}, SIGNATURE=${16}`)
+    console.log(`[BULLETIN_RENDER] Hauteurs définies: APPLICATION=${BULLETIN_ROW_HEIGHT}, CONDUITE=${BULLETIN_ROW_HEIGHT}, SIGNATURE=${BULLETIN_ROW_HEIGHT}`)
 
     // ⚠ RÉÉCRIRE l'en-tête APRÈS fillBulletinSheetDirectly pour garantir
     // que VILLE, COMMUNE, ÉCOLE, CODE, NOM, DATE DE NAISSANCE, CLASSE, SEXE, N° PERM
@@ -3094,6 +3112,88 @@ export async function renderBulletinFromTemplate(params: {
     } else {
       console.log(`[BULLETIN_RENDER] Petit tableau NON détecté (RESULTAT=${ptResultRow}, TOTAL=${ptTotalRow}) — bordures non appliquées`)
     }
+
+    // ======================================================================
+    // ⚠ GÉNÉRALISATION « UNE SEULE PAGE A4 » — TOUS LES NIVEAUX
+    // ----------------------------------------------------------------------
+    // Le nombre de lignes de données varie selon le niveau (1ère → 6ème
+    // primaire). Pour que CHAQUE bulletin tienne sur UNE page A4 sans jamais
+    // réduire la largeur (l'échelle du template reste inchangée), on calcule
+    // le budget de hauteur disponible sur la page et on compresse les lignes
+    // de données si le total dépasse ce budget.
+    // Budget = (hauteur A4 en points − marges verticales) ÷ échelle.
+    // ======================================================================
+    try {
+      const A4_HEIGHT_PT = 841.89
+      // ⚠ Marges verticales NATIVES du template (le post-traitement XML ne les
+      // écrase plus : chaque niveau garde SA mise en page d'origine).
+      // Défauts Excel si le template n'en définit pas : top=0.75" / bottom=0.75".
+      const tplMargins = (bulletinWsExceljs.pageSetup as { margins?: { top?: number; bottom?: number } } | undefined)?.margins
+      const topMarginIn = tplMargins?.top ?? 0.75
+      const bottomMarginIn = tplMargins?.bottom ?? 0.75
+      const VERTICAL_MARGINS_IN = topMarginIn + bottomMarginIn
+      const scalePct =
+        Number((bulletinWsExceljs.pageSetup as { scale?: number } | undefined)?.scale) || 100
+      const budgetPt = (A4_HEIGHT_PT - VERTICAL_MARGINS_IN * 72) / (scalePct / 100)
+
+      // Dernière ligne imprimée = printArea « A1:V{n} » ou dernière ligne du tableau
+      let endRow = bulletinWsExceljs.rowCount
+      const printAreaStr = String(
+        (bulletinWsExceljs.pageSetup as { printArea?: unknown } | undefined)?.printArea || '',
+      )
+      const paMatch = printAreaStr.match(/V\$?(\d+)/)
+      if (paMatch) endRow = Math.min(endRow, Number(paMatch[1]))
+      const rowHt = (r: number): number =>
+        (bulletinWsExceljs.getRow(r).height as number | undefined) ?? 15
+
+      let totalHt = 0
+      for (let r = 1; r <= endRow; r++) totalHt += rowHt(r)
+      console.log(`[1PAGE] Budget A4 = ${budgetPt.toFixed(1)} pt | hauteur totale = ${totalHt.toFixed(1)} pt (rows 1→${endRow}, échelle ${scalePct}%)`)
+
+      if (totalHt > budgetPt) {
+        // 1) Comprimer les lignes de données (celles pilotées par BULLETIN_ROW_HEIGHT)
+        const dataRows: number[] = dataRowNumbers.filter((r) => r <= endRow)
+        const baseDataHt = dataRows.length > 0 ? rowHt(dataRows[0]) : BULLETIN_ROW_HEIGHT_FALLBACK
+        const MIN_DATA_HT = 12.5
+        if (dataRows.length > 0) {
+          const fixedTotal = totalHt - dataRows.length * baseDataHt
+          let needed = (budgetPt - fixedTotal) / dataRows.length
+          needed = Math.min(baseDataHt, Math.max(MIN_DATA_HT, needed))
+          for (const r of dataRows) bulletinWsExceljs.getRow(r).height = needed
+          totalHt = 0
+          for (let r = 1; r <= endRow; r++) totalHt += rowHt(r)
+          console.log(`[1PAGE] ${dataRows.length} lignes de données compressées à ${needed.toFixed(2)} pt → hauteur ${totalHt.toFixed(1)} pt`)
+        }
+        // 2) Si ça dépasse encore : plafonner le footer (row 70) à 80 pt puis l'en-tête (row 1) à 55 pt
+        if (totalHt > budgetPt) {
+          for (const [fr, minHt] of [[70, 80], [1, 55]] as Array<[number, number]>) {
+            if (fr > bulletinWsExceljs.rowCount) continue
+            const h = rowHt(fr)
+            if (h > minHt) {
+              const saving = Math.min(h - minHt, totalHt - budgetPt)
+              bulletinWsExceljs.getRow(fr).height = h - saving
+              totalHt -= saving
+            }
+          }
+        }
+        // 3) Dernier recours : resserrer proportionnellement toutes les lignes (plancher 10 pt)
+        if (totalHt > budgetPt) {
+          const factor = budgetPt / totalHt
+          for (let r = 1; r <= endRow; r++) {
+            const h = rowHt(r)
+            bulletinWsExceljs.getRow(r).height = Math.max(10, Math.floor(h * factor * 100) / 100)
+          }
+          totalHt = 0
+          for (let r = 1; r <= endRow; r++) totalHt += rowHt(r)
+          console.log(`[1PAGE] Compression proportionnelle ×${factor.toFixed(3)} appliquée`)
+        }
+        console.log(`[1PAGE] Hauteur finale = ${totalHt.toFixed(1)} pt (budget ${budgetPt.toFixed(1)} pt) → ${totalHt <= budgetPt ? '✔ UNE page' : '⚠ encore > budget (fitToPage servira de filet de sécurité)'}`)
+      } else {
+        console.log(`[1PAGE] ✔ Le bulletin tient déjà sur une page A4 (aucune compression nécessaire)`)
+      }
+    } catch (e) {
+      console.warn('[1PAGE] Ajustement une page échoué:', e instanceof Error ? e.message : e)
+    }
   }
 
   console.log('[BULLETIN_RENDER] Writing modified workbook with ExcelJS (preserves styles)...')
@@ -3131,31 +3231,58 @@ export async function renderBulletinFromTemplate(params: {
     if (!sheetFileObj) throw new Error(`Feuille ${bulletinSheetPath} introuvable dans le xlsx`)
     let sheetXml = await sheetFileObj.async('string')
     let modified = false
-    // Remplacer <pageMargins> par marges nulles
-    if (sheetXml.includes('<pageMargins')) {
-      const newXml = sheetXml.replace(
-        /<pageMargins[^/]*\/>/,
-        '<pageMargins left="0.20" right="0.20" top="0.45" bottom="0.25" header="0.20" footer="0.20"/>'
-      )
-      if (newXml !== sheetXml) { sheetXml = newXml; modified = true }
-    } else {
-      // Ajouter <pageMargins> avant <pageSetup>
+    // <pageMargins> : ⚠ ÉCRIRE les marges NATIVES du template.
+    // ExcelJS les perd à l'écriture (il écrit 0.7/0.75 par défaut, même si le
+    // template avait 0) — chaque niveau est conçu pour SA largeur imprimable,
+    // il faut donc les réécrire explicitement depuis les valeurs parsées.
+    const tplMarginsPP = (bulletinWsExceljs?.pageSetup as
+      | { margins?: { left?: number; right?: number; top?: number; bottom?: number; header?: number; footer?: number } }
+      | undefined
+    )?.margins
+    if (tplMarginsPP && tplMarginsPP.top !== undefined && tplMarginsPP.bottom !== undefined) {
+      const lft = tplMarginsPP.left ?? 0.7
+      const rgt = tplMarginsPP.right ?? 0.7
+      const topM = tplMarginsPP.top ?? 0.75
+      const botM = tplMarginsPP.bottom ?? 0.75
+      const hdrM = tplMarginsPP.header ?? 0.3
+      const ftrM = tplMarginsPP.footer ?? 0.3
+      const marginsTag = `<pageMargins left="${lft}" right="${rgt}" top="${topM}" bottom="${botM}" header="${hdrM}" footer="${ftrM}"/>`
+      if (/<pageMargins/.test(sheetXml)) {
+        const nx = sheetXml.replace(/<pageMargins[^/]*\/>/, marginsTag)
+        if (nx !== sheetXml) { sheetXml = nx; modified = true }
+      } else {
+        const nx = sheetXml.replace(/<pageSetup/, `${marginsTag}<pageSetup`)
+        if (nx !== sheetXml) { sheetXml = nx; modified = true }
+      }
+      console.log(`[BULLETIN_RENDER] Post-traitement: marges natives réécrites (${lft}/${rgt}/${topM}/${botM})`)
+    } else if (!/<pageMargins/.test(sheetXml)) {
+      // Template sans marges définies → marges standard
       sheetXml = sheetXml.replace(
         /<pageSetup/,
-        '<pageMargins left="0.20" right="0.20" top="0.45" bottom="0.25" header="0.20" footer="0.20"/><pageSetup'
+        '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup'
       )
       modified = true
     }
     // Une seule page A4 : fitToWidth/fitToHeight, sans scale
+    // ⚠ fitToWidth/fitToHeight sont IGNORÉS par Excel/LibreOffice si le drapeau
+    // <sheetPr><pageSetUpPr fitToPage="1"/></sheetPr> n'est pas présent. On
+    // s'assure donc qu'il est TOUJOURS présent, quel que soit le template :
+    //   - <pageSetUpPr> déjà présent → on le force à fitToPage="1"
+    //   - <sheetPr .../> auto-fermé (ex: <sheetPr codeName="Feuil1"/>)
+    //   - <sheetPr ...>...</sheetPr> ouvert (avec ou sans attributs)
+    //   - aucun <sheetPr> → inséré en premier enfant de <worksheet>
     if (sheetXml.includes('<pageSetUpPr')) {
       const nx = sheetXml.replace(/<pageSetUpPr[^>]*\/>/, '<pageSetUpPr fitToPage="1"/>')
       if (nx !== sheetXml) { sheetXml = nx; modified = true }
-    } else if (sheetXml.includes('<sheetPr>')) {
-      sheetXml = sheetXml.replace('<sheetPr>', '<sheetPr><pageSetUpPr fitToPage="1"/>')
-      modified = true
-    } else if (sheetXml.includes('<sheetPr/>')) {
-      sheetXml = sheetXml.replace('<sheetPr/>', '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>')
-      modified = true
+    } else if (/<sheetPr[^>]*\/>/.test(sheetXml)) {
+      const nx = sheetXml.replace(/<sheetPr([^>]*)\/>/, '<sheetPr$1><pageSetUpPr fitToPage="1"/></sheetPr>')
+      if (nx !== sheetXml) { sheetXml = nx; modified = true }
+    } else if (/<sheetPr[^>]*>/.test(sheetXml) && sheetXml.includes('</sheetPr>')) {
+      const nx = sheetXml.replace('</sheetPr>', '<pageSetUpPr fitToPage="1"/></sheetPr>')
+      if (nx !== sheetXml) { sheetXml = nx; modified = true }
+    } else {
+      const nx = sheetXml.replace(/(<worksheet[^>]*>)/, '$1<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>')
+      if (nx !== sheetXml) { sheetXml = nx; modified = true }
     }
     if (sheetXml.includes('<pageSetup')) {
       const nx = sheetXml.replace(/<pageSetup([^>]*)\/>/, (_m, attrs: string) => {

@@ -58,7 +58,7 @@ function bulletinCss(): string {
     .bulletin-wrap { padding: 28px 12px 12px 12px; box-sizing: border-box; width: 100%; }
     table.bulletin { border-collapse: collapse; table-layout: fixed; width: 100%; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
     table.bulletin td { border: 1px solid #d0d7de; padding: 1px 3px; font-family: 'Calibri','Segoe UI',sans-serif; font-size: 9pt; overflow: hidden; word-wrap: break-word; color: #1a1a1a; box-sizing: border-box; }
-    table.bulletin td:empty::before { content: '\00a0'; }
+    table.bulletin td:empty::before { content: '\\00a0'; }
     @media print { .bulletin-wrap { padding: 0; } table.bulletin { box-shadow: none; width: 100%; } }
   </style>`
 }
