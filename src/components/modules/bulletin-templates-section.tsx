@@ -39,6 +39,7 @@ import {
   School,
   BookOpen,
   ShieldCheck,
+  History,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -137,6 +138,8 @@ interface BulletinTemplate {
   fileName?: string | null
   mediaFileId?: string | null
   structure?: BulletinStructure | null
+  /** "original" = modèle officiel restauré · "upload" = uploadé par le Super Admin */
+  source?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -159,6 +162,8 @@ export function BulletinTemplatesSection({ currentUser, institutionId }: Bulleti
   const [editTemplate, setEditTemplate] = useState<BulletinTemplate | null>(null)
   const [deleteTemplate, setDeleteTemplate] = useState<BulletinTemplate | null>(null)
   const [exporting, setExporting] = useState<string | null>(null)
+  const [restoreDialogOpen, setRestoreDialogOpen] = useState(false)
+  const [restoring, setRestoring] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin'
@@ -294,6 +299,32 @@ export function BulletinTemplatesSection({ currentUser, institutionId }: Bulleti
     }
   }
 
+  const handleRestoreOriginals = async () => {
+    setRestoring(true)
+    try {
+      const res = await fetch('/api/settings/bulletin-templates/restore-originals', {
+        method: 'POST',
+        headers: { ...buildHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(effectiveInstitutionId ? { institutionId: effectiveInstitutionId } : {}),
+      })
+      if (res.ok) {
+        const data = await res.json()
+        toast.success('Modèles originaux restaurés', {
+          description: data.message || '1ère à 6ème primaire disponibles à côté des modèles uploadés.',
+        })
+        setRestoreDialogOpen(false)
+        await fetchTemplates()
+      } else {
+        const err = await res.json()
+        toast.error('Restauration impossible', { description: err.error || 'Erreur' })
+      }
+    } catch {
+      toast.error('Restauration impossible', { description: 'Erreur réseau' })
+    } finally {
+      setRestoring(false)
+    }
+  }
+
   if (!isAdmin) {
     return (
       <Card>
@@ -309,17 +340,38 @@ export function BulletinTemplatesSection({ currentUser, institutionId }: Bulleti
     <>
       <Card className="border-amber-300 dark:border-amber-700 shadow-lg shadow-amber-500/5">
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <div className="p-2 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">
-              <FileSpreadsheet className="w-4 h-4" />
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <div className="p-2 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">
+                  <FileSpreadsheet className="w-4 h-4" />
+                </div>
+                Modèles de Bulletins
+              </CardTitle>
+              <CardDescription>
+                {canManage
+                  ? 'Uploadez vos fichiers .xlsx (ex: BULLETINSENTETES.xlsx), modifiez et exportez les modèles. Vous pouvez aussi restaurer à tout moment les 6 modèles originaux (1ère à 6ème primaire) : ils coexistent avec vos uploadés et sont utilisés en priorité pour le rendu des bulletins.'
+                  : 'Visualisez et exportez les modèles de bulletins (originaux et uploadés par le Super Administrateur). L\'upload, la modification et la suppression sont réservés au Super Administrateur.'}
+              </CardDescription>
             </div>
-            Modèles de Bulletins
-          </CardTitle>
-          <CardDescription>
-            {canManage
-              ? 'Uploadez, modifiez et exportez les modèles de bulletins (Excel, PDF, Word) pour chaque niveau. Les fichiers .xlsx sont parsés automatiquement pour la visualisation.'
-              : 'Visualisez et exportez les modèles de bulletins (Excel, PDF, Word). L\'upload, la modification et la suppression sont réservés au Super Administrateur.'}
-          </CardDescription>
+            {canManage && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setRestoreDialogOpen(true)}
+                disabled={restoring}
+                className="shrink-0 border-emerald-300 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+                title="Rétablir les 6 modèles officiels (1ère à 6ème primaire) sans supprimer les modèles uploadés"
+              >
+                {restoring ? (
+                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                ) : (
+                  <History className="w-4 h-4 mr-1.5" />
+                )}
+                Restaurer les modèles originaux
+              </Button>
+            )}
+          </div>
         </CardHeader>
         <CardContent className="space-y-5">
           {/* Bandeau d'information pour les admins (lecture seule) */}
@@ -389,9 +441,11 @@ export function BulletinTemplatesSection({ currentUser, institutionId }: Bulleti
           ) : templates.length === 0 ? (
             <div className="text-center py-8 text-sm text-muted-foreground">
               <Layers className="w-10 h-10 mx-auto mb-2 opacity-40" />
-              Aucun modèle de bulletin uploadé pour le moment.
+              Aucun modèle de bulletin pour le moment.
               <br />
-              Uploadez vos fichiers Excel ci-dessus pour commencer.
+              {canManage
+                ? 'Uploadez vos fichiers Excel ci-dessus, ou restaurez les modèles originaux (1ère à 6ème primaire).'
+                : 'Aucun modèle n\'a encore été publié par le Super Administrateur.'}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -441,8 +495,12 @@ export function BulletinTemplatesSection({ currentUser, institutionId }: Bulleti
           <AlertDialogHeader>
             <AlertDialogTitle>Supprimer ce modèle ?</AlertDialogTitle>
             <AlertDialogDescription>
-              Êtes-vous sûr de vouloir supprimer le modèle « {deleteTemplate?.name} » ?
+              Êtes-vous sûr de vouloir supprimer le modèle « {deleteTemplate?.name} »
+              {deleteTemplate?.source === 'original' ? ' (modèle original)' : ''} ?
               Cette action est irréversible et supprimera également le fichier Excel associé.
+              {deleteTemplate?.source === 'original'
+                ? ' Vous pourrez le remettre à tout moment avec le bouton « Restaurer les modèles originaux ».'
+                : ''}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -452,6 +510,48 @@ export function BulletinTemplatesSection({ currentUser, institutionId }: Bulleti
               className="bg-red-600 hover:bg-red-700 text-white"
             >
               Supprimer
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Restore originals confirm */}
+      <AlertDialog open={restoreDialogOpen} onOpenChange={setRestoreDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Restaurer les modèles originaux ?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="text-sm space-y-2">
+                <p>
+                  Les 6 modèles officiels de l'école primaire (1ère à 6ème PRIMAIRE — formulaires
+                  Degré Élémentaire, Degré Moyen et Degré Terminal) vont être rétablis pour
+                  cette institution.
+                </p>
+                <p className="font-medium text-emerald-700 dark:text-emerald-400">
+                  Vos modèles uploadés (ex: BULLETINSENTETES.xlsx) sont conservés intacts :
+                  les deux familles coexistent, et les modèles originaux sont utilisés en
+                  priorité pour le rendu des bulletins.
+                </p>
+                <p className="text-muted-foreground">
+                  Aucune donnée de classe, d'élève ou de notes n'est modifiée.
+                </p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={restoring}>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleRestoreOriginals}
+              disabled={restoring}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+            >
+              {restoring ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> Restauration…
+                </>
+              ) : (
+                'Restaurer'
+              )}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -495,7 +595,7 @@ function BulletinTemplateCard({
   return (
     <div className="rounded-lg border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm hover:shadow-md transition">
       {/* Header */}
-      <div className="bg-gradient-to-br from-amber-500 to-orange-600 px-4 py-3 text-white">
+      <div className={`px-4 py-3 text-white ${template.source === 'original' ? 'bg-gradient-to-br from-emerald-500 to-teal-600' : 'bg-gradient-to-br from-amber-500 to-orange-600'}`}>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <div className="p-1.5 rounded bg-white/20">
@@ -506,10 +606,31 @@ function BulletinTemplateCard({
               <p className="font-semibold text-sm">{template.name}</p>
             </div>
           </div>
-          <Badge className="bg-white/20 text-white border-0 hover:bg-white/30">
-            {trimesterCount} trim.
-          </Badge>
+          <div className="flex flex-col items-end gap-1">
+            <Badge className="bg-white/20 text-white border-0 hover:bg-white/30">
+              {trimesterCount} trim.
+            </Badge>
+            <Badge
+              className={
+                template.source === 'original'
+                  ? 'bg-white/90 text-emerald-700 border-0 hover:bg-white'
+                  : 'bg-white/20 text-white border-0 hover:bg-white/30'
+              }
+              title={
+                template.source === 'original'
+                  ? 'Modèle officiel — utilisé en priorité pour le rendu des bulletins'
+                  : 'Modèle uploadé par le Super Administrateur'
+              }
+            >
+              {template.source === 'original' ? 'Original' : 'Uploadé'}
+            </Badge>
+          </div>
         </div>
+        {template.source === 'original' && (
+          <p className="text-[10px] leading-tight opacity-90 mt-1">
+            Modèle officiel — utilisé pour le rendu des bulletins
+          </p>
+        )}
       </div>
 
       {/* Body */}
