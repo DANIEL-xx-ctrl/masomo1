@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getInstitutionIdWithFallback } from '@/lib/api-auth'
+import { ensureBulletinTemplateSourceColumn } from '@/lib/ensure-bulletin-source'
 
 /**
  * GET /api/bulletins/templates-by-level
@@ -9,6 +10,11 @@ import { getInstitutionIdWithFallback } from '@/lib/api-auth'
  * l'institution courante. Utilisé par la page Bulletin pour :
  *   - afficher une liste des niveaux qui ont un template
  *   - prévenir l'utilisateur si sa classe n'a pas de template
+ *
+ * Depuis la coexistence modèles ORIGINAUX (source="original") + modèles
+ * UPLOADÉS (source="upload", ex: BULLETINSENTETES.xlsx), cette route
+ * renvoie UN SEUL modèle par niveau — le modèle ORIGINAL prioritaire
+ * (celui utilisé par le rendu des bulletins), sinon le modèle uploadé.
  *
  * Résolution de l'institution (par ordre de priorité) :
  *   1. Query param `institutionId` (explicite)
@@ -22,6 +28,9 @@ import { getInstitutionIdWithFallback } from '@/lib/api-auth'
  */
 export async function GET(request: Request) {
   try {
+    // Migration auto (idempotente) : colonne BulletinTemplate.source
+    await ensureBulletinTemplateSourceColumn()
+
     const { searchParams } = new URL(request.url)
     const queryInstitutionId = searchParams.get('institutionId')
 
@@ -29,18 +38,28 @@ export async function GET(request: Request) {
     // 2. Sinon, résolution via headers → user → fallback première institution active
     const institutionId = queryInstitutionId || await getInstitutionIdWithFallback(request)
 
-    const templates = await db.bulletinTemplate.findMany({
+    const all = await db.bulletinTemplate.findMany({
       where: { institutionId },
-      orderBy: [{ level: 'asc' }],
+      // "original" avant "upload" → le modèle officiel gagne le niveau
+      orderBy: [{ level: 'asc' }, { source: 'asc' }],
       select: {
         id: true,
         name: true,
         level: true,
         fileName: true,
+        source: true,
         createdAt: true,
         updatedAt: true,
       },
     })
+
+    // Un seul modèle par niveau (priorité à l'original — même logique
+    // que findPreferredTemplate utilisé pour le rendu des bulletins)
+    const byLevel = new Map<number, (typeof all)[number]>()
+    for (const t of all) {
+      if (!byLevel.has(t.level)) byLevel.set(t.level, t)
+    }
+    const templates = Array.from(byLevel.values())
 
     return NextResponse.json({ templates, institutionId })
   } catch (error) {
