@@ -3,14 +3,18 @@
 /**
  * BulletinTemplatesSection — Gestion des modèles de bulletins
  *
- * Cette section permet à l'admin de:
- *   - Uploader des fichiers Excel de bulletins (1ère à 6ème primaire, etc.)
- *   - Visualiser la structure parsée (en-tête + domaines + matières)
- *   - Modifier les métadonnées (nom, niveau)
- *   - Exporter en Excel / PDF / Word
- *   - Supprimer un modèle
+ * PERMISSIONS :
+ *   - Super Admin (super_admin) : upload, modification, suppression,
+ *     export et prévisualisation des modèles (1ère à 6ème primaire, etc.)
+ *   - Admin d'établissement (admin) : visualisation et export uniquement
+ *     (bandeau « Mode visualisation », aucun bouton d'upload/modification).
  *
- * Affichée dans Paramètres > onglet Institution, après InstitutionTypeSection.
+ * Affichée à DEUX endroits :
+ *   1. Super Admin > onglet Institutions > institution ouverte > sous-onglet
+ *      « Bulletins » — gestion complète par le Super Administrateur
+ *      (prop `institutionId` = institution ouverte).
+ *   2. Paramètres > onglet Institution (après InstitutionTypeSection) —
+ *      lecture seule pour les admins d'établissement.
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react'
@@ -139,10 +143,13 @@ interface BulletinTemplate {
 
 interface BulletinTemplatesSectionProps {
   currentUser: ReturnType<typeof useAppStore.getState>['currentUser']
+  /** Institution cible (Super Admin : institution ouverte). Si omis → institution
+   *  active du store (super_admin) ou institution de l'utilisateur (admin). */
+  institutionId?: string
 }
 
 // ---- Composant principal ----
-export function BulletinTemplatesSection({ currentUser }: BulletinTemplatesSectionProps) {
+export function BulletinTemplatesSection({ currentUser, institutionId }: BulletinTemplatesSectionProps) {
   const addToast = useAppStore((s) => s.addToast)
   const activeInstitutionId = useAppStore((s) => s.activeInstitutionId)
   const [templates, setTemplates] = useState<BulletinTemplate[]>([])
@@ -163,12 +170,14 @@ export function BulletinTemplatesSection({ currentUser }: BulletinTemplatesSecti
   // ──────────────────────────────────────────────────────────
   const canManage = canManageBulletinTemplates(currentUser?.role)
 
-  // Effective institution: for super_admin, use activeInstitutionId from store;
-  // for admin, use their own institutionId.
+  // Effective institution: priorité à la prop institutionId (Super Admin :
+  // institution ouverte) ; sinon pour super_admin, activeInstitutionId du store ;
+  // pour admin, son propre institutionId.
   const effectiveInstitutionId =
-    currentUser?.role === 'super_admin'
+    institutionId ||
+    (currentUser?.role === 'super_admin'
       ? activeInstitutionId
-      : currentUser?.institutionId || ''
+      : currentUser?.institutionId || '')
 
   const buildHeaders = () => ({
     'x-user-role': currentUser?.role || '',
@@ -417,6 +426,7 @@ export function BulletinTemplatesSection({ currentUser }: BulletinTemplatesSecti
         <BulletinEditDialog
           template={editTemplate}
           currentUser={currentUser}
+          institutionId={institutionId}
           onClose={() => setEditTemplate(null)}
           onSaved={() => {
             setEditTemplate(null)
@@ -915,20 +925,22 @@ function CourseCells({
 interface BulletinEditDialogProps {
   template: BulletinTemplate
   currentUser: ReturnType<typeof useAppStore.getState>['currentUser']
+  institutionId?: string
   onClose: () => void
   onSaved: () => void
 }
 
-function BulletinEditDialog({ template, currentUser, onClose, onSaved }: BulletinEditDialogProps) {
+function BulletinEditDialog({ template, currentUser, institutionId, onClose, onSaved }: BulletinEditDialogProps) {
   const [name, setName] = useState(template.name)
   const [level, setLevel] = useState(String(template.level))
   const [saving, setSaving] = useState(false)
 
   const activeInstitutionId = useAppStore((s) => s.activeInstitutionId)
   const effectiveInstitutionId =
-    currentUser?.role === 'super_admin'
+    institutionId ||
+    (currentUser?.role === 'super_admin'
       ? activeInstitutionId
-      : currentUser?.institutionId || ''
+      : currentUser?.institutionId || '')
 
   const handleSave = async () => {
     setSaving(true)

@@ -32,6 +32,7 @@ import {
 import { useAppStore } from '@/lib/store'
 import { withSchoolYear, getImageUrl } from '@/lib/utils'
 import { useAvatarChangedListener } from '@/hooks/use-avatar-refresh'
+import { BulletinTemplatesSection } from '@/components/modules/bulletin-templates-section'
 
 // ---------- Types ----------
 interface Institution {
@@ -156,7 +157,7 @@ interface InstitutionData {
   eventCount: number
 }
 
-type DetailTab = 'overview' | 'students' | 'teachers' | 'parents' | 'staff' | 'classes' | 'payments'
+type DetailTab = 'overview' | 'students' | 'teachers' | 'parents' | 'staff' | 'classes' | 'payments' | 'bulletins'
 
 // ---------- Main Component ----------
 export default function SuperAdminModule() {
@@ -1204,6 +1205,7 @@ export default function SuperAdminModule() {
     { key: 'staff', label: 'Personnel', icon: Briefcase },
     { key: 'classes', label: 'Classes', icon: Table2 },
     { key: 'payments', label: 'Paiements', icon: Receipt },
+    { key: 'bulletins', label: 'Bulletins', icon: FileSpreadsheet },
   ]
 
   const roleColors: Record<string, string> = {
@@ -2192,6 +2194,38 @@ export default function SuperAdminModule() {
                     <Search className="w-12 h-12 mx-auto mb-3 opacity-20" />
                     <p>Impossible de charger les données</p>
                   </div>
+                )}
+
+                {/* ===== BULLETINS TAB — Modèles de bulletins (Super Admin) =====
+                    Hors du bloc loadingBrowse/instData : la section charge ses
+                    propres données et ne dépend pas du chargement des listes.
+                    L'upload / modification / suppression est réservé au Super
+                    Administrateur (canManageBulletinTemplates) ; les admins de
+                    l'institution y accèdent en lecture seule (Paramètres →
+                    Institution). Aucune donnée de classe/élève/notes n'est
+                    modifiée ici. */}
+                {detailTab === 'bulletins' && openedInst && (
+                  <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+                    <Card className="border border-amber-200 dark:border-amber-900/40 bg-gradient-to-br from-amber-50/70 to-orange-50/50 dark:from-amber-950/20 dark:to-orange-950/10">
+                      <CardContent className="p-3 flex items-start gap-2.5">
+                        <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-white shrink-0">
+                          <FileSpreadsheet className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <p className="text-sm font-semibold leading-tight">
+                            Modèles de bulletins de l'école primaire — {openedInst.name}
+                          </p>
+                          <p className="text-xs mt-1 text-muted-foreground">
+                            Seul le Super Administrateur peut uploader, modifier ou supprimer les modèles
+                            de bulletins (1ère à 6ème primaire). Les administrateurs de cette institution y
+                            accèdent en lecture seule dans Paramètres → Institution. Les données des classes
+                            et des élèves (1ère à 6ème primaire) ne sont pas modifiées.
+                          </p>
+                        </div>
+                      </CardContent>
+                    </Card>
+                    <BulletinTemplatesSection currentUser={currentUser} institutionId={openedInst.id} />
+                  </motion.div>
                 )}
               </div>
             )}
