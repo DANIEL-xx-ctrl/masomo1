@@ -1,8 +1,9 @@
 // ============================================================================
 // restore_primary_templates.ts
-// Restaure les modèles de bulletins de l'école primaire (1ère à 6ème PRIMAIRE)
-// pour TOUTES les institutions actives, sans toucher aux données des classes,
-// des élèves ni des notes.
+// Restaure les MODÈLES ORIGINAUX de l'école primaire (1ère à 6ème PRIMAIRE)
+// pour toutes les institutions actives (ou une seule via INSTITUTION_ID),
+// sans toucher aux données des classes/élèves/notes NI aux modèles uploadés
+// par le Super Administrateur (ex: BULLETINSENTETES.xlsx — source="upload").
 //
 // Correspondance officielle RDC (formulaires MINEDUC par degré) :
 //   Niveau 1 (1ère)  ← fichier 2ème  (FORMULAIRE Degré Élémentaire, 1ère+2ème)
@@ -12,17 +13,28 @@
 //   Niveau 5 (5ème)  ← fichier 6ème  (FORMULAIRE Degré Terminal, 5ème+6ème)
 //   Niveau 6 (6ème)  ← fichier 6ème  (réel)
 //
-// Idempotent : upsert par (institutionId, level).
+// Les modèles restaurés sont marqués source="original" : ils coexistent avec
+// les modèles uploadés (source="upload") et sont utilisés EN PRIORITÉ par
+// le rendu des bulletins (findPreferredTemplate).
+//
+// Idempotent : upsert par (institutionId, level, source="original").
+// Fichiers sources : public/bulletin-templates/ (intégrés à l'application).
+//
+// Utilisation :
+//   export DATABASE_URL="postgresql://…"
+//   node_modules/.bin/tsx scripts/restore_primary_templates.ts
+//   # ou, pour une seule institution :
+//   INSTITUTION_ID=cmrt… node_modules/.bin/tsx scripts/restore_primary_templates.ts
 // ============================================================================
 import { db } from '../src/lib/db'
-import { readFileSync } from 'node:fs'
+import { readFileSync, existsSync } from 'node:fs'
+import path from 'node:path'
 import { parseBulletinExcel, levelLabel } from '../src/lib/bulletin-parser'
 
-const UPLOAD = '/home/z/my-project/upload'
 const FILES = {
-  2: `${UPLOAD}/bulletin_2_LISTE_1795512544163.xlsx`, // Degré Élémentaire (validé)
-  3: `${UPLOAD}/3_me_PRIMAIRE.xlsx`,                   // Degré Moyen (validé)
-  6: `${UPLOAD}/bulletin_6_LISTE_1797416460345.xlsx`,  // Degré Terminal (validé)
+  2: 'bulletin_2_LISTE_1795512544163.xlsx', // Degré Élémentaire (validé)
+  3: '3_me_PRIMAIRE.xlsx', // Degré Moyen (validé)
+  6: 'bulletin_6_LISTE_1797416460345.xlsx', // Degré Terminal (validé)
 } as const
 
 // niveau → fichier du formulaire de son degré
@@ -53,23 +65,32 @@ async function main() {
   const before = await snapshot()
   console.log('=== AVANT ===', before)
 
-  const institutions = await db.institution.findMany({ where: { active: true } })
-  console.log(`Institutions actives : ${institutions.length}`)
-
-  // Cache des buffers + structures parsées (un parse par fichier)
+  // Chargement des fichiers originaux depuis public/bulletin-templates/
+  const dir = path.join(process.cwd(), 'public', 'bulletin-templates')
   const buffers: Record<number, Buffer> = {}
   const structures: Record<number, unknown> = {}
-  for (const [lvl, path] of Object.entries(FILES)) {
+  for (const [lvl, fileName] of Object.entries(FILES)) {
     const level = Number(lvl)
-    buffers[level] = readFileSync(path)
+    const filePath = path.join(dir, fileName)
+    if (!existsSync(filePath)) {
+      throw new Error(`Fichier introuvable : ${filePath}`)
+    }
+    buffers[level] = readFileSync(filePath)
     try {
-      structures[level] = parseBulletinExcel(buffers[level], path.split('/').pop() || '')
+      structures[level] = parseBulletinExcel(buffers[level], fileName)
       console.log(`Fichier niveau ${level} : parsé OK (${buffers[level].length} octets)`)
     } catch (e) {
       console.warn(`Fichier niveau ${level} : parse impossible (${(e as Error).message}) — structure=null`)
       structures[level] = null
     }
   }
+
+  // Institution(s) cible(s) : INSTITUTION_ID (env) ou toutes les actives
+  const onlyId = process.env.INSTITUTION_ID
+  const institutions = onlyId
+    ? await db.institution.findMany({ where: { id: onlyId } })
+    : await db.institution.findMany({ where: { active: true } })
+  console.log(`Institutions ciblées : ${institutions.length}`)
 
   let created = 0
   let updated = 0
@@ -79,12 +100,14 @@ async function main() {
     for (let level = 1; level <= 6; level++) {
       const srcLevel = LEVEL_TO_FILE[level]
       const buffer = buffers[srcLevel]
-      const srcName = FILES[srcLevel].split('/').pop() as string
+      const srcName = FILES[srcLevel]
       const label = levelLabel(level)
       const structure = structures[srcLevel] ?? null
 
+      // Ne cibler QUE la ligne « original » du niveau — les modèles uploadés
+      // (source="upload", ex: BULLETINSENTETES.xlsx) sont conservés intacts.
       const existing = await db.bulletinTemplate.findFirst({
-        where: { institutionId: inst.id, level },
+        where: { institutionId: inst.id, level, source: 'original' },
       })
 
       if (existing) {
@@ -128,10 +151,17 @@ async function main() {
         }
         await db.bulletinTemplate.update({
           where: { id: existing.id },
-          data: { name: label, level, fileName: srcName, mediaFileId, structure: structure as never },
+          data: {
+            name: label,
+            level,
+            fileName: srcName,
+            mediaFileId,
+            structure: structure as never,
+            source: 'original',
+          },
         })
         updated++
-        report.push(`  ↻ ${inst.name} — ${label} (mis à jour)`)
+        report.push(`  ↻ ${inst.name} — ${label} (original mis à jour)`)
       } else {
         const media = await db.mediaFile.create({
           data: {
@@ -150,10 +180,11 @@ async function main() {
             mediaFileId: media.id,
             fileName: srcName,
             structure: structure as never,
+            source: 'original',
           },
         })
         created++
-        report.push(`  ✓ ${inst.name} — ${label} (créé)`)
+        report.push(`  ✓ ${inst.name} — ${label} (original créé)`)
       }
     }
   }
@@ -164,6 +195,8 @@ async function main() {
 
   const after = await snapshot()
   console.log('=== APRÈS ===', after)
+  const uploadKept = await db.bulletinTemplate.count({ where: { source: 'upload' } })
+  console.log(`Modèles uploadés conservés (source="upload") : ${uploadKept}`)
   console.log(
     `Intégrité des données : classes ${before.classes === after.classes ? 'OK' : 'MODIFIÉES !'}, ` +
       `élèves ${before.students === after.students ? 'OK' : 'MODIFIÉS !'}, ` +
