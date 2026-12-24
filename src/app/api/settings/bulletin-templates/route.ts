@@ -3,18 +3,21 @@ import { db } from '@/lib/db'
 import { getInstitutionId, getInstitutionIdWithFallback } from '@/lib/api-auth'
 import { parseBulletinExcel, detectLevel, levelLabel } from '@/lib/bulletin-parser'
 import { canManageBulletinTemplates, canViewBulletinTemplates } from '@/lib/bulletin-permissions'
+import { ensureBulletinTemplateSourceColumn } from '@/lib/ensure-bulletin-source'
 
 /**
  * GET /api/settings/bulletin-templates
- * Liste tous les modèles de bulletins d'une institution.
+ * Liste tous les modèles de bulletins d'une institution : les modèles
+ * ORIGINAUX (source="original" — restaurés, utilisés par le rendu) ET les
+ * modèles UPLOADÉS par le Super Admin (source="upload" — ex: BULLETINSENTETES.xlsx).
  *
  * PERMISSION : super_admin + admin (lecture seule pour admin)
  */
 export async function GET(request: NextRequest) {
   try {
-    // ──────────────────────────────────────────────────────────────
+    // ────────────────────────────────────────────────────────────────────
     // PERMISSION : super_admin + admin peuvent lister les modèles
-    // ──────────────────────────────────────────────────────────────
+    // ────────────────────────────────────────────────────────────────────
     const userRole = request.headers.get('x-user-role')
     if (!canViewBulletinTemplates(userRole)) {
       return NextResponse.json(
@@ -23,16 +26,22 @@ export async function GET(request: NextRequest) {
       )
     }
 
+    // Migration auto (idempotente) : colonne BulletinTemplate.source
+    await ensureBulletinTemplateSourceColumn()
+
     const institutionId = await getInstitutionIdWithFallback(request)
     const templates = await db.bulletinTemplate.findMany({
       where: { institutionId },
-      orderBy: [{ level: 'asc' }],
+      // "original" < "upload" (ordre alphabétique) → les modèles originaux
+      // apparaissent en premier pour chaque niveau.
+      orderBy: [{ level: 'asc' }, { source: 'asc' }],
       select: {
         id: true,
         name: true,
         level: true,
         fileName: true,
         mediaFileId: true,
+        source: true,
         createdAt: true,
         updatedAt: true,
       },
@@ -52,14 +61,21 @@ export async function GET(request: NextRequest) {
  * PERMISSION : RÉSERVÉ au Super Administrateur (super_admin).
  * Les administrateurs d'établissement (admin) peuvent uniquement
  * visualiser et exporter les modèles existants.
+ *
+ * IMPORTANT — coexistence avec les modèles originaux :
+ * l'upload cible uniquement la ligne « uploadée » du niveau concerné
+ * (source="upload"). Les modèles ORIGINAUX restaurés (source="original",
+ * 1ère à 6ème primaire) ne sont JAMAIS écrasés ni supprimés : les deux
+ * coexistent pour le même niveau (ex: BULLETINSENTETES.xlsx uploadé à
+ * côté du formulaire officiel).
  */
 export async function POST(request: NextRequest) {
   try {
-    // ──────────────────────────────────────────────────────────────
+    // ────────────────────────────────────────────────────────────────────
     // PERMISSION : seul super_admin peut uploader / créer un modèle
     // Les administrateurs d'établissement peuvent uniquement visualiser
     // et exporter les modèles existants.
-    // ──────────────────────────────────────────────────────────────
+    // ────────────────────────────────────────────────────────────────────
     const userRole = request.headers.get('x-user-role')
     if (!canManageBulletinTemplates(userRole)) {
       return NextResponse.json(
@@ -71,6 +87,9 @@ export async function POST(request: NextRequest) {
         { status: 403 }
       )
     }
+
+    // Migration auto (idempotente) : colonne BulletinTemplate.source
+    await ensureBulletinTemplateSourceColumn()
 
     console.log('[bulletin-templates] POST: starting upload...')
     // Use fallback so super_admin without active institution still works
@@ -127,9 +146,11 @@ export async function POST(request: NextRequest) {
     const level = customLevel ? parseInt(customLevel, 10) : structure.meta.level || 1
     const name = customName || levelLabel(level)
 
-    // Vérifier s'il existe déjà un modèle pour ce niveau → on remplace
+    // Vérifier s'il existe déjà un modèle UPLOADÉ pour ce niveau → on le
+    // remplace. Les modèles ORIGINAUX (source="original") ne sont jamais
+    // écrasés : le modèle uploadé coexiste avec l'original du même niveau.
     const existing = await db.bulletinTemplate.findFirst({
-      where: { institutionId, level },
+      where: { institutionId, level, source: { not: 'original' } },
     })
 
     // Stocker le fichier en base (MediaFile)
@@ -168,6 +189,7 @@ export async function POST(request: NextRequest) {
           fileName,
           mediaFileId: mediaFile.id,
           structure: structure as any,
+          source: 'upload',
         },
       })
     } else {
@@ -179,6 +201,7 @@ export async function POST(request: NextRequest) {
           fileName,
           mediaFileId: mediaFile.id,
           structure: structure as any,
+          source: 'upload',
         },
       })
     }
