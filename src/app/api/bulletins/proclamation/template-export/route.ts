@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { renderExcelToHtml } from '@/lib/bulletin-excel-renderer'
+import { findPreferredTemplate } from '@/lib/bulletin-template-render'
 import HTMLtoDOCX from 'html-to-docx'
 import { exec } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -79,10 +80,9 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: `Niveau indétectable depuis "${cls.name}"` }, { status: 400 })
     }
 
-    // 3. Trouver le template + MediaFile
-    const template = await db.bulletinTemplate.findFirst({
-      where: { institutionId: cls.institutionId, level },
-    })
+    // 3. Trouver le template + MediaFile — priorité aux modèles ORIGINAUX
+    //    (source='original'), sinon modèle uploadé par le Super Admin
+    const template = await findPreferredTemplate(cls.institutionId, level)
     if (!template?.mediaFileId) {
       return NextResponse.json({ error: `Aucun template pour le niveau ${level}` }, { status: 404 })
     }
