@@ -36,6 +36,7 @@ import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
 import { db } from '@/lib/db'
 import { detectLevel, levelLabel } from '@/lib/bulletin-parser'
+import { ensureBulletinTemplateSourceColumn } from '@/lib/ensure-bulletin-source'
 
 // ---- Types ----
 
@@ -578,6 +579,28 @@ function toNum(v: unknown): number | null {
 // ---- API publique ----
 
 /**
+ * Sélection du modèle d'un niveau — PRIORITÉ aux modèles ORIGINAUX
+ * (source='original' : formulaires officiels 1ère–6ème primaire restaurés).
+ * S'il n'existe pas de modèle original pour ce niveau, on retombe sur
+ * n'importe quel modèle du niveau (ex: modèle uploadé par le Super Admin
+ * tel que BULLETINSENTETES.xlsx). Ainsi les deux familles de modèles
+ * coexistent sans que le rendu devienne non déterministe.
+ */
+export async function findPreferredTemplate(institutionId: string, level: number) {
+  // Migration auto (idempotente) : colonne BulletinTemplate.source
+  await ensureBulletinTemplateSourceColumn().catch(() => {})
+
+  return (
+    (await db.bulletinTemplate.findFirst({
+      where: { institutionId, level, source: 'original' },
+    })) ??
+    (await db.bulletinTemplate.findFirst({
+      where: { institutionId, level },
+    }))
+  )
+}
+
+/**
  * Trouve le BulletinTemplate correspondant à l'élève (basé sur sa classe).
  * Renvoie null si aucun template n'est trouvé pour le niveau de l'élève.
  *
@@ -596,9 +619,7 @@ export async function findTemplateForStudent(studentId: string) {
   if (!institutionId) return null
   const level = detectClassLevel(student.class.name, student.class.level)
   if (level === 0) return null
-  const template = await db.bulletinTemplate.findFirst({
-    where: { institutionId, level },
-  })
+  const template = await findPreferredTemplate(institutionId, level)
   if (!template?.mediaFileId) return null
   // Charger le MediaFile séparément (pas de relation directe dans le schéma)
   const mediaFile = await db.mediaFile.findUnique({
@@ -1938,16 +1959,20 @@ async function fillBulletinSheetDirectly(
  * de sa promotion. Retourne le buffer xlsx modifié + métadonnées.
  */
 // ⚠ PORTABILITÉ IMPRESSION (toutes machines / OS / Offices / imprimantes) :
-// marges d'impression SÛRES (~6,35 mm / 0,25"). Les marges nulles de certains
-// templates font tomber la bordure extérieure et la dernière partie du
-// bulletin (signatures) dans la zone NON IMPRIMABLE des imprimantes sur
-// d'autres ordinateurs → bordure coupée, pied de page masqué. Ces marges sont
-// utilisées à la fois pour le budget « une page » et pour le XML final.
-const PRINT_MARGIN_IN = 0.25 // gauche / droite / haut / bas (pouces)
-// ⚠ header/footer ≤ 0.1" : des marges d'en-tête/pied proches de la marge de
-// page font que certains Offices réservent CET espace EN PLUS de la marge
-// haute/basse (→ la dernière ligne bascule en page 2). 0.1" reste dans la marge.
-const PRINT_HDRFTR_IN = 0.1 // en-tête / pied de page (pouces)
+// marges d'impression SÛRES 0,5" (12,7 mm — équivalent du préréglage
+// « Étroites » d'Excel). Les marges nulles (0") puis trop fines (0,25" =
+// 6,35 mm) des templates d'origine faisaient tomber la bordure extérieure et
+// la dernière partie du bulletin (décisions/signatures) dans la zone NON
+// IMPRIMABLE des imprimantes sur d'autres ordinateurs → bordure coupée, pied
+// masqué. 12,7 mm couvre la zone morte de quasiment toutes les imprimantes
+// (laser ≈ 4,2 mm, jet d'encre ≈ 6,3–12,7 mm). Ces marges sont utilisées à
+// la fois pour le budget « une page » et pour le XML final.
+const PRINT_MARGIN_IN = 0.5 // gauche / droite / haut / bas (pouces)
+// ⚠ header/footer < PRINT_MARGIN_IN : des marges d'en-tête/pied ≥ à la marge
+// de page font que certains Offices réservent CET espace EN PLUS de la marge
+// haute/basse (→ la dernière ligne bascule en page 2). 0.3" reste dans la
+// marge de 0.5" (valeur par défaut d'Excel).
+const PRINT_HDRFTR_IN = 0.3 // en-tête / pied de page (pouces)
 
 export async function renderBulletinFromTemplate(params: {
   studentId: string
@@ -1984,9 +2009,8 @@ export async function renderBulletinFromTemplate(params: {
 
   // 3. Trouver le template + son MediaFile (pas de relation directe dans
   //    le schéma Prisma, on charge en deux étapes)
-  const template = await db.bulletinTemplate.findFirst({
-    where: { institutionId, level },
-  })
+  //    Priorité aux modèles ORIGINAUX (source='original') — cf. findPreferredTemplate
+  const template = await findPreferredTemplate(institutionId, level)
   if (!template) {
     return {
       error: `Aucun template bulletin uploadé pour le niveau ${levelLabel(level)} (${level}). Uploadez-le dans Paramètres → Institution → Modèles de bulletins.`,
@@ -3271,10 +3295,11 @@ export async function renderBulletinFromTemplate(params: {
         }
       }
     }
-    // 1. ⚠ <pageMargins> : marges SÛRES pour toutes les imprimantes (~6,35 mm).
-    // Les marges nulles des templates (0/0/0/0) faisaient tomber la bordure
-    // extérieure et la dernière partie du bulletin dans la zone NON IMPRIMABLE
-    // des imprimantes sur d'autres machines → bordure coupée, pied masqué.
+    // 1. ⚠ <pageMargins> : marges SÛRES pour toutes les imprimantes (12,7 mm / 0,5",
+    // préréglage « Étroites » d'Excel). Les marges nulles (0") puis trop fines
+    // (0,25") des templates faisaient tomber la bordure extérieure et la
+    // dernière partie du bulletin dans la zone NON IMPRIMABLE des imprimantes
+    // sur d'autres machines → bordure coupée, pied masqué.
     // Ces marges sont cohérentes avec le budget « une page » calculé plus haut.
     const sheetFileObj = zip.file(bulletinSheetPath)
     if (!sheetFileObj) throw new Error(`Feuille ${bulletinSheetPath} introuvable dans le xlsx`)
@@ -3316,10 +3341,26 @@ export async function renderBulletinFromTemplate(params: {
       // En PLUS, on écrit l'échelle de secours calculée (fit à la largeur A..V
       // dans la zone imprimable) : les Offices qui ignoreraient fitToPage
       // utilisent cette échelle → le bulletin tient AUSSI sur 1 page par eux.
-      const nx = sheetXml.replace(/<pageSetup([^>]*)\/>/, (_m, attrs: string) => {
+      // ⚠ NETTOYAGE des attributS NON STANDARD : ExcelJS écrit
+      // horizontalDpi/verticalDpi="4294967295" (sentinelle 2^32-1, jamais écrite
+      // par un vrai Excel) ainsi que copies/firstPageNumber/useFirstPageNumber.
+      // Certains Offices / versions / lecteurs tiers réagissent mal à ces
+      // valeurs (pageSetup ignoré → échelle 100 % → 2 pages, pied masqué,
+      // bordure droite absente). On les SUPPRIME pour obtenir un pageSetup
+      // strictement conforme à ce qu'Excel écrit lui-même.
+      const nx = sheetXml.replace(/<pageSetup([^>]*)\/>/g, (_m, attrs: string) => {
         let a = attrs.replace(/\s+fitToWidth="[^"]*"/g, '')
           .replace(/\s+fitToHeight="[^"]*"/g, '').replace(/\s+paperSize="[^"]*"/g, '')
           .replace(/\s+orientation="[^"]*"/g, '')
+          .replace(/\s+horizontalDpi="[^"]*"/g, '')
+          .replace(/\s+verticalDpi="[^"]*"/g, '')
+          .replace(/\s+copies="[^"]*"/g, '')
+          .replace(/\s+firstPageNumber="[^"]*"/g, '')
+          .replace(/\s+useFirstPageNumber="[^"]*"/g, '')
+          .replace(/\s+blackAndWhite="[^"]*"/g, '')
+          .replace(/\s+draft="[^"]*"/g, '')
+          .replace(/\s+cellComments="[^"]*"/g, '')
+          .replace(/\s+errors="[^"]*"/g, '')
         let extra = ' paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="1"'
         if (fallbackPrintScalePct) {
           a = a.replace(/\s+scale="[^"]*"/g, '')
@@ -3328,6 +3369,25 @@ export async function renderBulletinFromTemplate(params: {
         return `<pageSetup${a}${extra}/>`
       })
       if (nx !== sheetXml) { sheetXml = nx; modified = true }
+    }
+    // ⚠ 1bis. SUPPRIMER les sauts de page manuels (<rowBreaks>/<colBreaks>).
+    // Excel ignore les sauts manuels en mode « ajuster à 1 page », mais
+    // d'autres Offices (LibreOffice/WPS selon versions) les HONORENT quand
+    // même → le bulletin se coupe en 2 pages sur ces machines uniquement
+    // (« pas 1 page partout »). Les supprimer du XML rend le comportement
+    // identique sur tous les Offices : aucune coupure manuelle, seul
+    // fitToPage 1×1 / l'échelle de secours décident de la pagination.
+    {
+      const before = sheetXml
+      sheetXml = sheetXml
+        .replace(/<rowBreaks[^>]*(?:\/>|>\s*<brk[^>]*\/>\s*<\/rowBreaks>)/g, '')
+        .replace(/<colBreaks[^>]*(?:\/>|>\s*<brk[^>]*\/>\s*<\/colBreaks>)/g, '')
+        .replace(/<rowBreaks[^>]*>.*?<\/rowBreaks>/g, '')
+        .replace(/<colBreaks[^>]*>.*?<\/colBreaks>/g, '')
+      if (sheetXml !== before) {
+        modified = true
+        console.log('[BULLETIN_RENDER] Post-traitement: sauts de page manuels (rowBreaks/colBreaks) supprimés')
+      }
     }
     
     if (modified) {
