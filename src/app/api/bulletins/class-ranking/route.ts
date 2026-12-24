@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { db } from '@/lib/db'
 import { detectLevel } from '@/lib/bulletin-parser'
-import { renderBulletinFromTemplate } from '@/lib/bulletin-template-render'
+import { renderBulletinFromTemplate, findPreferredTemplate } from '@/lib/bulletin-template-render'
 
 const execAsync = promisify(exec)
 
@@ -487,9 +487,8 @@ export async function GET(request: Request) {
 
     let bulletinWs: ExcelJS.Worksheet | undefined
     if (isAnnual && cls.institutionId && level > 0) {
-      const template = await db.bulletinTemplate.findFirst({
-        where: { institutionId: cls.institutionId, level },
-      })
+      // Priorité aux modèles ORIGINAUX (source='original'), sinon modèle uploadé
+      const template = await findPreferredTemplate(cls.institutionId, level)
       if (template?.mediaFileId) {
         const mediaFile = await db.mediaFile.findUnique({
           where: { id: template.mediaFileId },
