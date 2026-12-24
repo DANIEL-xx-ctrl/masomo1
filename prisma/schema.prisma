@@ -526,6 +526,15 @@ model BulletinTemplate {
   mediaFileId   String?  // référence au MediaFile stockant l'Excel original
   fileName      String?  // nom original du fichier uploadé
   structure     Json?    // structure parsée (header, domaines, matières, maxima)
+  // Origine du modèle :
+  //   "original" = modèle officiel intégré/restauré (1ère–6ème primaire,
+  //               formulaires MINEDUC par degré) — utilisé en priorité par
+  //               le rendu des bulletins.
+  //   "upload"   = modèle uploadé par le Super Administrateur (ex: fichier
+  //               BULLETINSENTETES.xlsx) — conservé à côté des originaux.
+  // Les deux peuvent coexister pour un même niveau : les lignes "original"
+  // ne sont JAMAIS écrasées ni supprimées par un upload.
+  source        String   @default("upload")
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
