@@ -19,6 +19,7 @@ import {
   GraduationCap,
   Hash,
   Info,
+  MoveHorizontal,
 } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -1039,12 +1040,20 @@ export default function BulletinsModule() {
               </div>
             ) : previewHtml ? (
               /* Le HTML renvoyé par le backend est un fragment de <table>
-                 reproduisant fidèlement la feuille LISTE du template. On
-                 l'injecte dans un conteneur scrollable. */
-              <div
-                className="p-4 print:p-0 overflow-x-auto"
-                dangerouslySetInnerHTML={{ __html: previewHtml }}
-              />
+                 reproduisant fidèlement la feuille du template. Le tableau
+                 garde ses largeurs de colonnes Excel (min-width en px) :
+                 sur mobile / tablette il défile horizontalement au lieu
+                 d'écraser les colonnes. */
+              <>
+                <div className="sm:hidden sticky top-0 z-10 bg-muted/70 backdrop-blur px-4 py-1.5 text-[11px] text-muted-foreground flex items-center gap-1.5 border-b">
+                  <MoveHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  Faites glisser horizontalement pour voir tout le bulletin
+                </div>
+                <div
+                  className="p-4 print:p-0 overflow-x-auto"
+                  dangerouslySetInnerHTML={{ __html: previewHtml }}
+                />
+              </>
             ) : (
               <div className="flex items-center justify-center h-full p-8 text-muted-foreground text-sm">
                 Aperçu non disponible.
