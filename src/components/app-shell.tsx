@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   LayoutDashboard,
@@ -209,9 +209,11 @@ function SidebarNav({
 // ---------- Mobile Bottom Navigation (Android / iOS / tablettes) ----------
 // Barre de raccourcis fixe en bas d'écran, visible uniquement quand la
 // sidebar desktop est masquée (largeur < lg = 1024px), c'est-à-dire au
-// format mobile : téléphones Android/iOS et tablettes. Elle reprend les
-// premières icônes de la sidebar + un bouton « Menu » qui ouvre la
-// sidebar complète (le même tiroir que le bouton hamburger de l'en-tête).
+// format mobile : téléphones Android/iOS et tablettes.
+// ⚠ TOUS les modules autorisés pour le rôle y apparaissent : la rangée de
+// raccourcis défile horizontalement (balayage vers la gauche, comme les
+// barres d'onglets natives iOS/Android), et le bouton « Menu » reste épinglé
+// à droite pour ouvrir la sidebar complète (le même tiroir que le hamburger).
 
 // Libellés compacts pour les onglets mobiles (les libellés complets de la
 // sidebar sont parfois trop longs pour un onglet de ~70px de large).
@@ -236,9 +238,6 @@ const MOBILE_TAB_LABELS: Record<string, string> = {
   settings: 'Paramètres',
 }
 
-// Nombre de raccourcis directs affichés dans la barre (hors bouton Menu).
-const MOBILE_SHORTCUT_COUNT = 4
-
 function MobileBottomNav({
   activeModule,
   onNavigate,
@@ -256,10 +255,26 @@ function MobileBottomNav({
     if (item.key === 'online-users') return userRole === 'admin' || userRole === 'super_admin'
     return true
   })
-  const shortcuts = visibleItems.slice(0, MOBILE_SHORTCUT_COUNT)
+  // ⚠ TOUS les modules autorisés sont des raccourcis (plus de limite à 4) :
+  // la rangée défile horizontalement, le bouton « Menu » reste épinglé à droite.
+  const shortcuts = visibleItems
   // Si le module actif ne fait pas partie des raccourcis, on surligne le
   // bouton « Menu » (comme l'onglet « Plus » des applis mobiles).
   const menuActive = !shortcuts.some((item) => item.key === activeModule)
+
+  // Conteneur défilant de la rangée de raccourcis (pour centrer l'onglet actif).
+  const scrollerRef = useRef<HTMLDivElement | null>(null)
+
+  // Quand le module actif change, faire défiler la rangée pour que l'onglet
+  // actif soit visible (centré) — même s'il se trouve loin à droite.
+  useEffect(() => {
+    const scroller = scrollerRef.current
+    if (!scroller) return
+    const activeBtn = scroller.querySelector<HTMLElement>(`[data-mobile-tab="${activeModule}"]`)
+    if (!activeBtn) return
+    const target = activeBtn.offsetLeft - scroller.clientWidth / 2 + activeBtn.offsetWidth / 2
+    scroller.scrollTo({ left: Math.max(0, target), behavior: 'smooth' })
+  }, [activeModule])
 
   return (
     <nav
@@ -271,50 +286,62 @@ function MobileBottomNav({
         paddingRight: 'env(safe-area-inset-right)',
       }}
     >
-      <div className="flex items-stretch h-16 mx-auto max-w-xl">
-        {shortcuts.map((item) => {
-          const Icon = ICON_MAP[item.icon]
-          const isActive = activeModule === item.key
-          const label = MOBILE_TAB_LABELS[item.key] || item.label
-          return (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => onNavigate(item.key)}
-              aria-current={isActive ? 'page' : undefined}
-              title={item.label}
-              className={`relative flex-1 min-w-0 flex flex-col items-center justify-center gap-1 py-1.5 transition-colors active:bg-accent focus-visible:bg-accent focus-visible:outline-none ${
-                isActive ? 'text-primary' : 'text-muted-foreground'
-              }`}
-            >
-              {isActive && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-0 left-1/2 -translate-x-1/2 h-1 w-9 rounded-full bg-primary"
-                />
-              )}
-              {Icon && (
-                <Icon
-                  className={`w-[22px] h-[22px] shrink-0 ${isActive ? 'text-primary' : ICON_COLORS[item.key] || ''}`}
-                />
-              )}
-              <span
-                className={`w-full text-center text-[10px] leading-none font-medium truncate ${
-                  isActive ? 'text-primary' : ''
+      <div className="flex items-stretch h-16">
+        {/* Rangée de raccourcis — TOUS les modules, défilement horizontal
+            par balayage (l'ascenseur est masqué, geste natif iOS/Android). */}
+        <div
+          ref={scrollerRef}
+          className="flex-1 min-w-0 flex items-stretch overflow-x-auto no-scrollbar"
+          role="tablist"
+          aria-label="Modules"
+        >
+          {shortcuts.map((item) => {
+            const Icon = ICON_MAP[item.icon]
+            const isActive = activeModule === item.key
+            const label = MOBILE_TAB_LABELS[item.key] || item.label
+            return (
+              <button
+                key={item.key}
+                type="button"
+                data-mobile-tab={item.key}
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => onNavigate(item.key)}
+                aria-current={isActive ? 'page' : undefined}
+                title={item.label}
+                className={`relative flex-none w-[76px] flex flex-col items-center justify-center gap-1 py-1.5 transition-colors active:bg-accent focus-visible:bg-accent focus-visible:outline-none ${
+                  isActive ? 'text-primary' : 'text-muted-foreground'
                 }`}
               >
-                {label}
-              </span>
-            </button>
-          )
-        })}
-        {/* Bouton « Menu » — ouvre la sidebar complète (Sheet) */}
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 left-1/2 -translate-x-1/2 h-1 w-9 rounded-full bg-primary"
+                  />
+                )}
+                {Icon && (
+                  <Icon
+                    className={`w-[22px] h-[22px] shrink-0 ${isActive ? 'text-primary' : ICON_COLORS[item.key] || ''}`}
+                  />
+                )}
+                <span
+                  className={`max-w-full text-center text-[10px] leading-none font-medium truncate ${
+                    isActive ? 'text-primary' : ''
+                  }`}
+                >
+                  {label}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+        {/* Bouton « Menu » épinglé à droite — ouvre la sidebar complète (Sheet) */}
         <button
           type="button"
           onClick={onOpenMenu}
           aria-label="Ouvrir le menu complet"
           title="Menu complet"
-          className={`relative flex-1 min-w-0 flex flex-col items-center justify-center gap-1 py-1.5 transition-colors active:bg-accent focus-visible:bg-accent focus-visible:outline-none ${
+          className={`relative flex-none w-[76px] flex flex-col items-center justify-center gap-1 py-1.5 border-l border-border transition-colors active:bg-accent focus-visible:bg-accent focus-visible:outline-none ${
             menuActive ? 'text-primary' : 'text-muted-foreground'
           }`}
         >
