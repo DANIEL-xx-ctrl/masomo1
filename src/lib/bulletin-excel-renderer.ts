@@ -51,15 +51,22 @@ function fixMojibake(s: string): string {
   return s.replace(/Ã¨/g, '\u00e8').replace(/Ã©/g, '\u00e9')
     .replace(/Ã‰/g, '\u00c9').replace(/Â°/g, '\u00b0').replace(/â€™/g, "'")
 }
-function bulletinCss(): string {
+function bulletinCss(totalMinWidthPx?: number): string {
+  // ⚠ min-width en pixels = somme des largeurs réelles des colonnes Excel.
+  // Sans ça, le tableau s'écrase à 100% de la largeur du conteneur : en
+  // mobile (dialog ≈ 350px), les 22 colonnes tombent à ~15px et leurs
+  // contenus sont masqués (overflow:hidden). Avec min-width, le tableau
+  // garde ses proportions Excel et défile horizontalement dans le conteneur
+  // (overflow-x-auto) — lisible sur téléphone, tablette et desktop.
+  const minW = totalMinWidthPx && totalMinWidthPx > 0 ? ` min-width: ${totalMinWidthPx}px;` : ''
   return `<style>
     @page { size: A4 portrait; margin: 12mm 5mm 6mm 5mm; }
     body { margin: 0; padding: 0; background: #fff; font-family: 'Calibri','Segoe UI',sans-serif; font-size: 10pt; color: #1a1a1a; }
     .bulletin-wrap { padding: 28px 12px 12px 12px; box-sizing: border-box; width: 100%; }
-    table.bulletin { border-collapse: collapse; table-layout: fixed; width: 100%; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+    table.bulletin { border-collapse: collapse; table-layout: fixed; width: 100%;${minW} box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
     table.bulletin td { border: 1px solid #d0d7de; padding: 1px 3px; font-family: 'Calibri','Segoe UI',sans-serif; font-size: 9pt; overflow: hidden; word-wrap: break-word; color: #1a1a1a; box-sizing: border-box; }
     table.bulletin td:empty::before { content: '\\00a0'; }
-    @media print { .bulletin-wrap { padding: 0; } table.bulletin { box-shadow: none; width: 100%; } }
+    @media print { .bulletin-wrap { padding: 0; } table.bulletin { box-shadow: none; width: 100%; min-width: 0 !important; } }
   </style>`
 }
 
@@ -253,14 +260,28 @@ export async function renderExcelToHtml(
 
     if (cells.length > 0) {
       rows.push(`<tr style="height: ${rowHeight}pt">${cells.join('')}</tr>`)
+    } else {
+      // ⚠ Ligne entièrement couverte par des fusions VERTICALES venant des
+      // lignes au-dessus (ex: la ligne 10 couverte par A8:A10 + B9:B10…).
+      // Il faut émettre un <tr> VIDE pour que les rowspan des lignes
+      // précédentes s'étendent sur le bon nombre de lignes affichées.
+      // Sans ça, la ligne suivante (ex: DOMAINE DES LANGUES) se retrouve
+      // décalée : sa cellule colspan=22 est repoussée après les colonnes
+      // occupées → largeur 0 → texte à la verticale → hauteur exagérée
+      // (≈379px au lieu de ≈20px).
+      rows.push(`<tr style="height: ${rowHeight}pt"></tr>`)
     }
   }
 
   // ---- Construire les <col> ----
-  const totalWidth = colWidths.reduce((a, b) => a + b, 0) || 1
-  const colsHtml = colWidths
-    .map((w) => `<col style="width: ${((w / totalWidth) * 100).toFixed(4)}%">`)
-    .join('')
+  // ⚠ Largeurs en PIXELS fidèles à Excel (Calibri 11 : ≈ 7 px/caractère +
+  // 5 px de padding), pas en pourcentages. Les pourcentages écrasaient les
+  // colonnes sur petit écran (22 colonnes × ~15px en mobile → contenus
+  // masqués). En pixels + min-width sur la table, le tableau garde ses
+  // proportions Excel et défile horizontalement dans le conteneur.
+  const colPx = colWidths.map((w) => Math.max(20, Math.round(w * 7 + 5)))
+  const totalPx = colPx.reduce((a, b) => a + b, 0)
+  const colsHtml = colPx.map((px) => `<col style="width: ${px}px">`).join('')
 
   return `<!DOCTYPE html>
 <html lang="fr">
@@ -268,7 +289,7 @@ export async function renderExcelToHtml(
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Bulletin</title>
-  ${bulletinCss()}
+  ${bulletinCss(totalPx)}
 </head>
 <body>
   <div class="bulletin-wrap"><table class="bulletin"><colgroup>${colsHtml}</colgroup><tbody>${rows.join('\n')}</tbody></table></div>
@@ -294,8 +315,11 @@ export async function renderExcelToHtmlFragment(
   sheetName?: string
 ): Promise<string> {
   const fullHtml = await renderExcelToHtml(buffer, sheetName)
-  const match = fullHtml.match(/<div class="bulletin-wrap">[\s\S]*<\/div>/)
-  return bulletinCss() + (match ? match[0] : '<p>Erreur de rendu</p>')
+  // ⚠ Réutiliser le <style> du HTML complet (il contient le min-width en px
+  // calculé pour ce template) au lieu de régénérer un CSS sans min-width.
+  const styleMatch = fullHtml.match(/<style>[\s\S]*?<\/style>/)
+  const divMatch = fullHtml.match(/<div class="bulletin-wrap">[\s\S]*<\/div>/)
+  return (styleMatch ? styleMatch[0] : bulletinCss()) + (divMatch ? divMatch[0] : '<p>Erreur de rendu</p>')
 }
 
 /**

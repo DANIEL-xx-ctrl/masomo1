@@ -922,6 +922,34 @@ async function fillBulletinSheetDirectly(
   // est un cours ISOLÉ (pas de Sous-Total propre)
   let isAfterLECTSubTitle = false
 
+  // ⚠ Bannières fusionnées : lignes dont la zone de données (col A ou B →
+  // colonnes lointaines) est couverte par UNE fusion horizontale large
+  // (ex: B23:V23, B25:V25, A27:V27). Ce sont des sous-titres, PAS des cours.
+  // Les templates 5e/6e contiennent parfois une VALEUR PARASITE dans la
+  // bannière « LECT. - ECRITURE EN LANGUES FRANCAIS » (ex: 164.2 dans la
+  // fusion B25:V25) : sans cette détection, elle est traitée comme le maxTJ
+  // d'un cours et fausse le MAXIMA GENERAUX (454.2 au lieu de 310).
+  const bannerRowMasters = new Map<number, { left: number; right: number }>()
+  if (Array.isArray(bulletinWs.model?.merges)) {
+    for (const m of bulletinWs.model.merges) {
+      if (typeof m !== 'string') continue
+      const mm = m.match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/)
+      if (!mm) continue
+      const top = parseInt(mm[2], 10)
+      const left = colLetterToNumber(mm[1])
+      const bottom = parseInt(mm[4], 10)
+      const right = colLetterToNumber(mm[3])
+      // Fusion horizontale large ancrée en colonne A ou B uniquement
+      if (bottom !== top) continue
+      if (right - left < 3) continue
+      if (left > 2) continue
+      const prev = bannerRowMasters.get(top)
+      if (!prev || right - left > prev.right - prev.left) {
+        bannerRowMasters.set(top, { left, right })
+      }
+    }
+  }
+
   // Parcourir les lignes du BULLETIN à partir de row 11
   let currentDomain = ''
   let sousTotalStartRow = -1 // première ligne cours du sous-total en cours
@@ -1047,6 +1075,11 @@ async function fillBulletinSheetDirectly(
     // ⚠ MAIS : dans le template 3ème, "LECT-ECRIT EN LANGUES CONGOLAISES" est
     // un VRAI cours (B=30, numérique). On ne le traite comme sous-titre QUE
     // si la colonne B n'est PAS numérique (texte ou vide = sous-titre).
+    // ⚠ 5e/6e : la bannière « LECT. - ECRITURE EN LANGUES FRANCAIS » est une
+    // fusion B:V qui peut contenir une VALEUR PARASITE (ex: 164.2). On la
+    // reconnaît à sa fusion B:V (bannerRowMasters) et on nettoie la valeur,
+    // sinon elle est comptée comme le maxTJ d'un cours et fausse le MAXIMA
+    // GENERAUX (454.2 au lieu de 310).
     const bValForLECT = row.getCell(2).value
     let bIsNumeric = false
     if (bValForLECT !== null && bValForLECT !== undefined) {
@@ -1055,7 +1088,22 @@ async function fillBulletinSheetDirectly(
         bIsNumeric = !isNaN(Number((bValForLECT as { result?: unknown }).result))
       }
     }
-    if (!isAfterLECTSubTitle && !bIsNumeric && upperColA.includes('LECT') && upperColA.includes('ECRIT') && upperColA.includes('CONGOLAISE')) {
+    const isLectBannerRow = bannerRowMasters.has(rowNum)
+    if (
+      !isAfterLECTSubTitle &&
+      (!bIsNumeric || isLectBannerRow) &&
+      upperColA.includes('LECT') && upperColA.includes('ECRIT') &&
+      (upperColA.includes('CONGOLAISE') || upperColA.includes('FRANCAIS'))
+    ) {
+      // Nettoyer la valeur parasite de la bannière fusionnée (ex: B25:V25)
+      const bannerRange = bannerRowMasters.get(rowNum)
+      if (bannerRange) {
+        for (let c = bannerRange.left; c <= bannerRange.right; c++) {
+          row.getCell(c).value = null
+        }
+        row.commit()
+        console.log(`[BULLETIN_FILL] Bannière LECT nettoyée (row ${rowNum}, fusion ${bannerRange.left}→${bannerRange.right})`)
+      }
       isAfterLECTSubTitle = true
       continue
     }
@@ -1299,6 +1347,60 @@ async function fillBulletinSheetDirectly(
       // au sous-total / cours isolés pour que le maxTJ (col B) soit compté dans
       // le sous-total et le MAXIMA GENERAUX. Sans ça, le sous-total et le MAXIMA
       // seraient incorrects (ex: Religion manquant → sous-total=20 au lieu de 30).
+      //
+      // ⚠ Cours LECT. - ECRITURE sans correspondance DB (ex: « LECT. - ECRITURE
+      // EN LANGUES FRANCAIS » dans les templates 5e/6e, dont la ligne cours est
+      // vide) : écrire le barème standard (20/40/80/240) pour que la ligne ait
+      // ses MAXIMA et que le MAXIMA GENERAUX soit correct (310), même avant
+      // l'insertion de la matière dans la base de données.
+      if (upperColA.includes('LECT') && upperColA.includes('ECRIT')) {
+        const tplMaxVal = row.getCell(2).value
+        let tplMaxTJ: number | null = null
+        if (typeof tplMaxVal === 'number') tplMaxTJ = tplMaxVal
+        else if (tplMaxVal && typeof tplMaxVal === 'object' && 'result' in tplMaxVal) {
+          const n = Number((tplMaxVal as { result?: unknown }).result)
+          tplMaxTJ = isNaN(n) ? null : n
+        }
+        if (tplMaxTJ === null) {
+          const maxTJ = 20
+          const maxEX = 40
+          const maxTRIM = 80
+          const maxAnnuel = 240
+          row.getCell(2).value = maxTJ
+          if (selection === 'all' || selection === '1er' || selection.startsWith('p1') || selection.startsWith('p2') || selection === 'examen') {
+            row.getCell(5).value = maxEX
+            row.getCell(7).value = maxTRIM
+          } else {
+            row.getCell(5).value = null
+            row.getCell(7).value = null
+          }
+          if (selection === 'all' || selection === '2eme' || selection.startsWith('p3') || selection.startsWith('p4')) {
+            row.getCell(11).value = maxEX
+            row.getCell(13).value = maxTRIM
+          } else {
+            row.getCell(11).value = null
+            row.getCell(13).value = null
+          }
+          if (selection === 'all' || selection === '3eme' || selection.startsWith('p5') || selection.startsWith('p6')) {
+            row.getCell(17).value = maxEX
+            row.getCell(19).value = maxTRIM
+          } else {
+            row.getCell(17).value = null
+            row.getCell(19).value = null
+          }
+          if (selection === 'all') {
+            row.getCell(21).value = maxAnnuel
+          } else {
+            row.getCell(21).value = null
+          }
+          // Vider les cellules de notes du template (elles ne concernent pas cet élève)
+          for (const entry of gradeColMap) {
+            row.getCell(entry.col).value = null
+          }
+          row.commit()
+          console.log(`[BULLETIN_FILL] Row ${rowNum}: LECT sans match DB → barème standard écrit (maxTJ=${maxTJ})`)
+        }
+      }
       if (isAfterLECTSubTitle) {
         isolatedCourseRows.push(rowNum)
         isAfterLECTSubTitle = false
