@@ -206,6 +206,132 @@ function SidebarNav({
   )
 }
 
+// ---------- Mobile Bottom Navigation (Android / iOS / tablettes) ----------
+// Barre de raccourcis fixe en bas d'écran, visible uniquement quand la
+// sidebar desktop est masquée (largeur < lg = 1024px), c'est-à-dire au
+// format mobile : téléphones Android/iOS et tablettes. Elle reprend les
+// premières icônes de la sidebar + un bouton « Menu » qui ouvre la
+// sidebar complète (le même tiroir que le bouton hamburger de l'en-tête).
+
+// Libellés compacts pour les onglets mobiles (les libellés complets de la
+// sidebar sont parfois trop longs pour un onglet de ~70px de large).
+const MOBILE_TAB_LABELS: Record<string, string> = {
+  dashboard: 'Accueil',
+  students: 'Élèves',
+  teachers: 'Enseignants',
+  parents: 'Parents',
+  staff: 'Personnel',
+  classes: 'Classes',
+  schedule: 'EdT',
+  grades: 'Notes',
+  bulletins: 'Bulletins',
+  attendance: 'Présence',
+  homework: 'Devoirs',
+  payments: 'Paiements',
+  communication: 'Comm.',
+  messages: 'Messages',
+  'school-calendar': 'Calendrier',
+  'super-admin': 'Super Admin',
+  'online-users': 'Connectés',
+  settings: 'Paramètres',
+}
+
+// Nombre de raccourcis directs affichés dans la barre (hors bouton Menu).
+const MOBILE_SHORTCUT_COUNT = 4
+
+function MobileBottomNav({
+  activeModule,
+  onNavigate,
+  onOpenMenu,
+  userRole,
+}: {
+  activeModule: ModuleKey
+  onNavigate: (key: ModuleKey) => void
+  onOpenMenu: () => void
+  userRole: string | undefined
+}) {
+  // Même filtrage par rôle que la SidebarNav (source unique de vérité).
+  const visibleItems = NAV_ITEMS.filter((item) => {
+    if (item.key === 'super-admin') return userRole === 'super_admin'
+    if (item.key === 'online-users') return userRole === 'admin' || userRole === 'super_admin'
+    return true
+  })
+  const shortcuts = visibleItems.slice(0, MOBILE_SHORTCUT_COUNT)
+  // Si le module actif ne fait pas partie des raccourcis, on surligne le
+  // bouton « Menu » (comme l'onglet « Plus » des applis mobiles).
+  const menuActive = !shortcuts.some((item) => item.key === activeModule)
+
+  return (
+    <nav
+      aria-label="Raccourcis de navigation"
+      className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80 shadow-[0_-4px_12px_rgba(0,0,0,0.05)]"
+      style={{
+        paddingBottom: 'env(safe-area-inset-bottom)',
+        paddingLeft: 'env(safe-area-inset-left)',
+        paddingRight: 'env(safe-area-inset-right)',
+      }}
+    >
+      <div className="flex items-stretch h-16 mx-auto max-w-xl">
+        {shortcuts.map((item) => {
+          const Icon = ICON_MAP[item.icon]
+          const isActive = activeModule === item.key
+          const label = MOBILE_TAB_LABELS[item.key] || item.label
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => onNavigate(item.key)}
+              aria-current={isActive ? 'page' : undefined}
+              title={item.label}
+              className={`relative flex-1 min-w-0 flex flex-col items-center justify-center gap-1 py-1.5 transition-colors active:bg-accent focus-visible:bg-accent focus-visible:outline-none ${
+                isActive ? 'text-primary' : 'text-muted-foreground'
+              }`}
+            >
+              {isActive && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 left-1/2 -translate-x-1/2 h-1 w-9 rounded-full bg-primary"
+                />
+              )}
+              {Icon && (
+                <Icon
+                  className={`w-[22px] h-[22px] shrink-0 ${isActive ? 'text-primary' : ICON_COLORS[item.key] || ''}`}
+                />
+              )}
+              <span
+                className={`w-full text-center text-[10px] leading-none font-medium truncate ${
+                  isActive ? 'text-primary' : ''
+                }`}
+              >
+                {label}
+              </span>
+            </button>
+          )
+        })}
+        {/* Bouton « Menu » — ouvre la sidebar complète (Sheet) */}
+        <button
+          type="button"
+          onClick={onOpenMenu}
+          aria-label="Ouvrir le menu complet"
+          title="Menu complet"
+          className={`relative flex-1 min-w-0 flex flex-col items-center justify-center gap-1 py-1.5 transition-colors active:bg-accent focus-visible:bg-accent focus-visible:outline-none ${
+            menuActive ? 'text-primary' : 'text-muted-foreground'
+          }`}
+        >
+          {menuActive && (
+            <span
+              aria-hidden="true"
+              className="absolute top-0 left-1/2 -translate-x-1/2 h-1 w-9 rounded-full bg-primary"
+            />
+          )}
+          <Menu className="w-[22px] h-[22px] shrink-0" />
+          <span className="text-[10px] leading-none font-medium">Menu</span>
+        </button>
+      </div>
+    </nav>
+  )
+}
+
 export default function AppShell() {
   const { activeModule, setActiveModule, currentUser, logout, sidebarOpen, toggleSidebar, setSidebarOpen, login: updateStoreUser, schoolYear, activeInstitutionName, activeInstitutionType } = useAppStore()
   const [collapsed, setCollapsed] = useState(false)
@@ -773,6 +899,27 @@ export default function AppShell() {
           </footer>
         </div>
       </div>
+
+      {/* Mobile Bottom Navigation — raccourcis de la sidebar
+          (visible uniquement au format mobile : Android / iOS / tablette) */}
+      <MobileBottomNav
+        activeModule={activeModule}
+        onNavigate={handleNavigate}
+        onOpenMenu={() => setMobileOpen(true)}
+        userRole={currentUser?.role}
+      />
+
+      {/* Espacement final pour que le contenu ne défile pas sous la
+          barre de navigation mobile fixe : hauteur de la barre (4rem)
+          + sa bordure supérieure (1px) + la safe area iOS. */}
+      <div
+        aria-hidden="true"
+        className="lg:hidden shrink-0"
+        style={{
+          height: 'calc(4rem + 1px)',
+          paddingBottom: 'env(safe-area-inset-bottom)',
+        }}
+      />
 
       {/* Floating offline/queue badge (write-behind indicator) */}
       <OfflineBadge />

@@ -46,7 +46,10 @@ export function OfflineBadge() {
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 20, scale: 0.95 }}
           transition={{ duration: 0.25 }}
-          className="fixed bottom-4 left-4 z-40 print:hidden"
+          // Au format mobile, la barre de raccourcis fixe en bas d'écran
+          // (voir MobileBottomNav dans app-shell.tsx) occupe 4rem + la
+          // safe area iOS : on décale le badge au-dessus de cette barre.
+          className="fixed left-4 z-40 print:hidden bottom-[calc(5rem_+_env(safe-area-inset-bottom))] lg:bottom-4"
         >
           <button
             type="button"
