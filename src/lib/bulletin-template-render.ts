@@ -942,6 +942,14 @@ async function fillBulletinSheetDirectly(
   // Flag : la ligne précédente était un sous-titre LECT → le cours qui suit
   // est un cours ISOLÉ (pas de Sous-Total propre)
   let isAfterLECTSubTitle = false
+  // ⚠ MAXIMA EXACTS — maxima RÉELS par ligne cours (template ?? DB ?? barème
+  // LECT standard), mémorisés PENDANT le remplissage. Sert à écrire une ligne
+  // MAXIMA GENERAUX = SOMME EXACTE des maxima affichés dans les lignes cours
+  // du bulletin (et non des multiples dérivés maxTJ×2/×4/×12), quel que soit
+  // le barème de l'établissement ni le filtre d'export (les colonnes E/G/U
+  // des cours peuvent être vidées selon la sélection, les valeurs mémorisées
+  // restent complètes).
+  const exactMaxByRow = new Map<number, { tj: number; ex: number; trim: number; annuel: number }>()
 
   // ⚠ Bannières fusionnées : lignes dont la zone de données (col A ou B →
   // colonnes lointaines) est couverte par UNE fusion horizontale large
@@ -1265,6 +1273,9 @@ async function fillBulletinSheetDirectly(
       const maxEX = templateMaxEX ?? bestSubj.maxEX ?? 40
       const maxTRIM = templateMaxTRIM ?? bestSubj.maxTRIM ?? (maxTJ * 2 + maxEX)
       const maxAnnuel = templateMaxAnnuel ?? bestSubj.maxAnnuel ?? (maxTRIM * 3)
+      // ⚠ MAXIMA EXACTS : mémoriser les maxima réels de CE cours (ceux qui
+      // sont écrits dans ses cellules B/E/G/U) pour la ligne MAXIMA GENERAUX.
+      exactMaxByRow.set(rowNum, { tj: maxTJ, ex: maxEX, trim: maxTRIM, annuel: maxAnnuel })
 
       // Remplir les colonnes MAX selon la sélection
       // B (MAX per) = toujours (c'est le max par période)
@@ -1387,6 +1398,8 @@ async function fillBulletinSheetDirectly(
           const maxEX = 40
           const maxTRIM = 80
           const maxAnnuel = 240
+          // ⚠ MAXIMA EXACTS : barème LECT standard écrit → même référence exacte.
+          exactMaxByRow.set(rowNum, { tj: maxTJ, ex: maxEX, trim: maxTRIM, annuel: maxAnnuel })
           row.getCell(2).value = maxTJ
           if (selection === 'all' || selection === '1er' || selection.startsWith('p1') || selection.startsWith('p2') || selection === 'examen') {
             row.getCell(5).value = maxEX
@@ -1421,6 +1434,29 @@ async function fillBulletinSheetDirectly(
           row.commit()
           console.log(`[BULLETIN_FILL] Row ${rowNum}: LECT sans match DB → barème standard écrit (maxTJ=${maxTJ})`)
         }
+      }
+      // ⚠ MAXIMA EXACTS : ligne sans match DB (hors barème LECT déjà mémorisé)
+      // → les maxima du TEMPLATE restent affichés tels quels dans B/E/G/U :
+      // on les mémorise pour que le MAXIMA GENERAUX soit la somme exacte de
+      // ce qui est réellement affiché.
+      if (!exactMaxByRow.has(rowNum)) {
+        const readUnmatchedMax = (col: number): number => {
+          const v = row.getCell(col).value
+          if (v === null || v === undefined) return 0
+          if (typeof v === 'number') return isNaN(v) ? 0 : v
+          if (typeof v === 'object' && 'result' in v) {
+            const n = Number((v as { result?: unknown }).result)
+            return isNaN(n) ? 0 : n
+          }
+          const n = parseFloat(String(v))
+          return isNaN(n) ? 0 : n
+        }
+        exactMaxByRow.set(rowNum, {
+          tj: readUnmatchedMax(2),
+          ex: readUnmatchedMax(5),
+          trim: readUnmatchedMax(7),
+          annuel: readUnmatchedMax(21),
+        })
       }
       if (isAfterLECTSubTitle) {
         isolatedCourseRows.push(rowNum)
@@ -1568,22 +1604,39 @@ async function fillBulletinSheetDirectly(
     let totalMaxAnnuel = 0
     let hasAnyMatchedSubject = allCourseRowsForMaxima.size > 0
 
-    // ⠂ Calculer MAXIMA depuis les cellules du BULLETIN
-    // ⚠ IMPORTANT : maxEX et maxTRIM sont calculés DIRECTEMENT depuis maxTJ
-    // car la relation est constante dans tous les templates :
-    //   maxEX = maxTJ × 2 (ex: maxTJ=10 → maxEX=20)
-    //   maxTRIM = maxTJ × 4 (ex: maxTJ=10 → maxTRIM=40 = 10×2 + 10×2)
-    //   maxAnnuel = maxTJ × 12 (ex: maxTJ=10 → maxAnnuel=120 = 40×3)
-    // Cela évite les problèmes de lecture des colonnes E/G/K/M/Q/S qui peuvent
-    // être NULL selon la sélection de période.
+    // ⠂ Calculer MAXIMA — ⚠ TOTAUX EXACTS (correctif utilisateur) :
+    // la ligne MAXIMA GENERAUX doit contenir la SOMME EXACTE des maxima
+    // affichés dans les lignes cours du bulletin (colonnes B, E, G, U),
+    // QUEL QUE SOIT le barème de l'établissement. Les multiples dérivés
+    // (maxTJ×2, ×4, ×12) ne sont plus qu'un REPLI : ils ne correspondent
+    // pas aux barèmes réels quand un cours a un ratio différent
+    // (ex: maxTJ=10 mais maxEX=10 au lieu de 20).
+    // exactMaxByRow est rempli pendant le remplissage des cours : il
+    // mémorise, ligne par ligne, les maxima réellement écrits
+    // (template ?? DB ?? barème LECT standard), indépendamment du filtre
+    // d'export (les colonnes E/G/K/M/Q/S/U peuvent être vidées selon la
+    // sélection, les valeurs mémorisées restent complètes).
     for (const rowNum of allCourseRowsForMaxima) {
-      const maxTJ = readCellNum(rowNum, 2)   // B = maxTJ (toujours présent)
-      totalMaxTJ += maxTJ
-      totalMaxEX += maxTJ * 2               // maxEX = maxTJ × 2
-      totalMaxTRIM += maxTJ * 4             // maxTRIM = maxTJ × 4
-      totalMaxAnnuel += maxTJ * 12          // maxAnnuel = maxTJ × 12
+      const exact = exactMaxByRow.get(rowNum)
+      if (exact) {
+        totalMaxTJ += exact.tj
+        totalMaxEX += exact.ex
+        totalMaxTRIM += exact.trim
+        totalMaxAnnuel += exact.annuel
+      } else {
+        // Repli : lire les cellules (E/G/U si présentes, sinon dériver de B)
+        const b = readCellNum(rowNum, 2)
+        const e = readCellNum(rowNum, 5)
+        const g = readCellNum(rowNum, 7)
+        const u = readCellNum(rowNum, 21)
+        totalMaxTJ += b
+        totalMaxEX += e > 0 ? e : b * 2
+        totalMaxTRIM += g > 0 ? g : b * 4
+        totalMaxAnnuel += u > 0 ? u : b * 12
+      }
     }
-    console.log(`[BULLETIN_FILL] MAXIMA from cells: maxTJ=${totalMaxTJ}, maxEX=${totalMaxEX}, maxTRIM=${totalMaxTRIM}, maxAnnuel=${totalMaxAnnuel} (from ${allCourseRowsForMaxima.size} course rows)`)
+    const exactCount = [...allCourseRowsForMaxima].filter(r => exactMaxByRow.has(r)).length
+    console.log(`[BULLETIN_FILL] MAXIMA exacts par cours: maxTJ=${totalMaxTJ}, maxEX=${totalMaxEX}, maxTRIM=${totalMaxTRIM}, maxAnnuel=${totalMaxAnnuel} (${exactCount}/${allCourseRowsForMaxima.size} lignes exactes)`)
 
     // Si aucun sujet matché, fallback : sommer depuis les sous-totaux + isolés
     if (!hasAnyMatchedSubject) {
