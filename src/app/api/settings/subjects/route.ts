@@ -113,11 +113,65 @@ async function extractSubjectsFromTemplate(
       continue
     }
 
+    // ⚠ Bannière fusionnée B:V (ex: « LECT. - ECRITURE EN LANGUES FRANCAIS »
+    // dans les templates 5e/6e) : la valeur de B est une VALEUR PARASITE
+    // (ex: 164.2), pas un maxTJ. On saute la ligne — le vrai cours est sur
+    // la ligne en dessous (B vide → barème standard).
+    const colNum = (L: string) => { let n = 0; for (const ch of L) n = n * 26 + (ch.charCodeAt(0) - 64); return n }
+    const bannerMerged = (ws.model?.merges || []).some((m) => {
+      if (typeof m !== 'string') return false
+      const mm = m.match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/)
+      if (!mm) return false
+      const top = parseInt(mm[2], 10)
+      const bottom = parseInt(mm[4], 10)
+      const left = colNum(mm[1])
+      const right = colNum(mm[3])
+      return top === r && bottom === r && left <= 2 && right - left >= 3
+    })
+    if (bannerMerged) continue
+
     // Detect subtitle headers (all caps, no numeric col B)
     const isAllCaps = aStr === aStr.toUpperCase() && /[A-Z]/.test(aStr) && aStr.length > 3
     const bVal = row.getCell(2).value
     const bIsNumeric = typeof bVal === 'number' ||
       (typeof bVal === 'object' && bVal !== null && 'result' in bVal && !Number.isNaN(Number((bVal as { result?: unknown }).result)))
+
+    // ⚠ Cours « LECT. - ECRITURE EN LANGUES FRANCAIS » dont la ligne template
+    // est VIDE (templates 5e/6e : la bannière du dessus contient une valeur
+    // parasite, le cours en dessous n'a pas de maxima). On l'extrait avec le
+    // barème standard 20/40/80/240 pour que la matière apparaisse dans les
+    // Paramètres avec les bons maxima (maxTJ=20 → MAXIMA GENERAL = 310).
+    if (
+      !bIsNumeric && upperA.includes('LECT') && upperA.includes('ECRIT') &&
+      (upperA.includes('FRANCAIS') || upperA.includes('CONGOLAISE')) &&
+      upperA.includes('LANGUE')
+    ) {
+      const subjectName = aStr.trim()
+      const normName = subjectName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
+      // Uniquement si la ligne suivante n'est PAS le vrai cours avec B
+      // numérique (templates 1ère/2ème : sous-titre vide + cours en dessous)
+      const nextRow = ws.getRow(r + 1)
+      const nextA = getCellText(nextRow.getCell(1).value)
+      const nextB = nextRow.getCell(2).value
+      const nextBIsNumeric = typeof nextB === 'number' ||
+        (typeof nextB === 'object' && nextB !== null && 'result' in nextB && !Number.isNaN(Number((nextB as { result?: unknown }).result)))
+      const nextIsSameCourse = nextA.trim().toUpperCase().includes('LECT') && nextBIsNumeric
+      if (!nextIsSameCourse && !seenNames.has(normName) && subjectName.length > 1) {
+        seenNames.add(normName)
+        subjects.push({
+          name: subjectName,
+          maxTJ: 20,
+          maxEX: 40,
+          maxTRIM: 80,
+          maxAnnuel: 240,
+          title: currentTitle,
+          subtitle: currentSubtitle,
+          level: 'primaire',
+          degree,
+        })
+        continue
+      }
+    }
 
     if (isAllCaps && !bIsNumeric) {
       if (!upperA.includes('DOMAINE') && !upperA.includes('DOMIANE')) {
