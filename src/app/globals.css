@@ -242,6 +242,16 @@
 
 /* Custom scrollbar styling */
 @layer utilities {
+  /* Masque la barre de défilement de la barre de raccourcis mobiles
+     (défilement horizontal par geste, sans ascenseur visible). */
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
   .scrollbar-thin {
     scrollbar-width: thin;
     scrollbar-color: oklch(0.7 0.02 155 / 40%) transparent;
