@@ -22,6 +22,10 @@ const nextConfig: NextConfig = {
       bodySizeLimit: "50mb",
     },
   },
+  // Désactive le badge flottant "N" de next dev (bas-gauche de l'écran).
+  // Il chevauchait le premier onglet (Accueil) de la barre de raccourcis
+  // mobile ajoutée dans app-shell.tsx. Absent de toute façon en production.
+  devIndicators: false,
 };
 
 export default nextConfig;
