@@ -634,6 +634,12 @@ export async function findTemplateForStudent(studentId: string) {
  * ⚠ IMPORTANT : On calcule les pourcentages depuis les notes DB de l'élève,
  * PAS depuis les cellules du BULLETIN (qui peuvent contenir les valeurs
  * du template au lieu des vraies notes).
+ *
+ * ⚠ SANS LIGNE TOTAUX (templates 5ème/6ème : bulletin_6_LISTE) : il n'y a pas
+ * de ligne « TOTAUX » sous MAXIMA GENERAUX. On calcule alors les totaux de
+ * l'élève colonne par colonne en sommant directement les lignes SOUS-TOTAL +
+ * les cours isolés (mêmes lignes que le calcul du MAXIMA GENERAUX), passées
+ * via fallbackTotalRows.
  */
 async function fillPourcentagePerColumn(
   bulletinWs: ExcelJS.Worksheet,
@@ -642,6 +648,7 @@ async function fillPourcentagePerColumn(
   student: { id: string },
   schoolYear: string,
   db: typeof import('@/lib/db').db,
+  fallbackTotalRows?: number[],
 ): Promise<void> {
   // ⚠ IMPORTANT : On calcule les pourcentages depuis les CELLULES du BULLETIN
   // (TOTAUX / MAXIMA) au lieu de la DB. Les valeurs du template peuvent différer
@@ -674,9 +681,12 @@ async function fillPourcentagePerColumn(
     if (upper.includes('MAXIMA')) maximaRowNum = r
   }
 
-  if (totauxRowNum < 0 || maximaRowNum < 0) {
-    console.warn('[POURC] TOTAUX or MAXIMA row not found, skipping pourcentage')
+  if (maximaRowNum < 0 || (totauxRowNum < 0 && (!fallbackTotalRows || fallbackTotalRows.length === 0))) {
+    console.warn('[POURC] MAXIMA row not found, or TOTAUX row not found without fallback rows — skipping pourcentage')
     return
+  }
+  if (totauxRowNum < 0) {
+    console.log(`[POURC] TOTAUX row not found — computing totals from ${fallbackTotalRows!.length} sous-total/isolated rows`)
   }
 
   // Helper : lire une valeur numérique depuis une cellule
@@ -690,6 +700,15 @@ async function fillPourcentagePerColumn(
     }
     const n = parseFloat(String(v))
     return isNaN(n) ? 0 : n
+  }
+
+  // Helper : total de l'élève pour une colonne — depuis la ligne TOTAUX si
+  // elle existe, sinon en sommant les lignes SOUS-TOTAL + cours isolés.
+  const readTotal = (col: number): number => {
+    if (totauxRowNum > 0) return readNum(totauxRowNum, col)
+    let sum = 0
+    for (const r of fallbackTotalRows || []) sum += readNum(r, col)
+    return Math.round(sum * 100) / 100
   }
 
   // ⚠ Map : chaque grade_col → la MAX_col correspondante (à diviser)
@@ -717,7 +736,7 @@ async function fillPourcentagePerColumn(
     const col = Number(colStr)
     if (col <= startCol) continue
 
-    const totauxVal = readNum(totauxRowNum, col)
+    const totauxVal = readTotal(col)
     const maxCol = gradeColToMaxCol[col]
     const maximaVal = readNum(maximaRowNum, maxCol)
 
@@ -725,7 +744,9 @@ async function fillPourcentagePerColumn(
       const pct = Math.round((totauxVal / maximaVal) * 1000) / 10
       const cell = bulletinWs.getRow(rankRowNum).getCell(col)
       cell.value = pct
-      cell.font = { size: 6, bold: true }
+      // ⚠ Police compacte (7 pt, comme la ligne MAXIMA) : la ligne
+      // POURCETAGE doit être plus discrète que les lignes de notes.
+      cell.font = { size: 7, bold: true }
       cell.alignment = { horizontal: 'center', vertical: 'middle', textRotation: 0, wrapText: false }
       cell.numFmt = '0.0'
     } else {
@@ -1480,6 +1501,11 @@ async function fillBulletinSheetDirectly(
   //   Sous-Total + les cours isolés.
   let maximaRowNum = -1
   let totauxRowNum = -1
+  // ⚠ Totaux MAXIMA calculés — remontés à la portée de la fonction pour pouvoir
+  // ré-écrire la ligne MAXIMA GENERAUX APRÈS le nettoyage final des colonnes
+  // non-sélectionnées (voir plus bas : « additionner les maxima généraux à
+  // toutes les périodes et examens », quel que soit le filtre d'export).
+  let computedMaxima: { maxTJ: number; maxEX: number; maxTRIM: number; maxAnnuel: number } | null = null
   for (let r = 11; r <= bulletinWs.rowCount; r++) {
     const aVal = bulletinWs.getRow(r).getCell(1).value
     let aStr = ''
@@ -1577,6 +1603,9 @@ async function fillBulletinSheetDirectly(
       }
       console.log(`[BULLETIN_FILL] MAXIMA fallback from ${rowsToSum.length} rows: maxTJ=${totalMaxTJ}, maxEX=${totalMaxEX}, maxTRIM=${totalMaxTRIM}, maxAnnuel=${totalMaxAnnuel}`)
     }
+
+    // ⚠ Mémoriser les totaux pour la ré-écriture post-nettoyage (voir plus bas).
+    computedMaxima = { maxTJ: totalMaxTJ, maxEX: totalMaxEX, maxTRIM: totalMaxTRIM, maxAnnuel: totalMaxAnnuel }
 
     const maximaRow = bulletinWs.getRow(maximaRowNum)
 
@@ -1817,7 +1846,12 @@ async function fillBulletinSheetDirectly(
           prow.getCell(colNum + 1).value = null  // Vider B
           
           // Calculer le pourcentage pour chaque colonne de notes (C-V)
-          await fillPourcentagePerColumn(bulletinWs, rowNum, colNum + 1, student, schoolYear, db)
+          // ⚠ fallback : si le template n'a PAS de ligne TOTAUX (5ème/6ème),
+          // on somme directement les lignes SOUS-TOTAL + les cours isolés.
+          await fillPourcentagePerColumn(
+            bulletinWs, rowNum, colNum + 1, student, schoolYear, db,
+            [...sousTotalsToRecalc.map(st => st.rowNum), ...isolatedCourseRows],
+          )
           
           // Vider les colonnes non-sélectionnées
           for (const entry of gradeColMap) {
@@ -2027,6 +2061,36 @@ async function fillBulletinSheetDirectly(
       }
     }
   })
+
+  // ⚠ CRITIQUE — « Additionner les maxima généraux à toutes les périodes et
+  // examens » : quand le template N'A PAS de ligne TOTAUX (5ème/6ème de la
+  // famille bulletin_6_LISTE), la ligne MAXIMA GENERAUX est la SEULE ligne de
+  // synthèse et porte les maxima sur TOUTES les colonnes. Le nettoyage final
+  // ci-dessus vient de vider les colonnes des périodes/examens non-sélectionnés
+  // — on ré-écrit donc les maxima sur toutes les colonnes, quel que soit le
+  // filtre d'export (all, 1er, 2eme, p1…p6, examen).
+  //   - B (MAX per), C/D (périodes T1), I/J (T2), O/P (T3)  → SOMME des maxTJ
+  //   - E (MAX EX T1), F, K/L (T2), Q/R (T3)                → SOMME des maxEX
+  //   - G (MAX TRIM T1), H, M/N (T2), S/T (T3)              → SOMME des maxTRIM
+  //   - U (MAX ANNUEL), V                                   → SOMME des maxAnnuel
+  if (maximaRowNum > 0 && totauxRowNum < 0 && computedMaxima) {
+    const colToMax: { [col: number]: number } = {
+      2: computedMaxima.maxTJ, 3: computedMaxima.maxTJ, 4: computedMaxima.maxTJ, 9: computedMaxima.maxTJ, 10: computedMaxima.maxTJ, 15: computedMaxima.maxTJ, 16: computedMaxima.maxTJ,
+      5: computedMaxima.maxEX, 6: computedMaxima.maxEX, 11: computedMaxima.maxEX, 12: computedMaxima.maxEX, 17: computedMaxima.maxEX, 18: computedMaxima.maxEX,
+      7: computedMaxima.maxTRIM, 8: computedMaxima.maxTRIM, 13: computedMaxima.maxTRIM, 14: computedMaxima.maxTRIM, 19: computedMaxima.maxTRIM, 20: computedMaxima.maxTRIM,
+      21: computedMaxima.maxAnnuel, 22: computedMaxima.maxAnnuel,
+    }
+    const mRow = bulletinWs.getRow(maximaRowNum)
+    for (const colStr of Object.keys(colToMax)) {
+      const col = Number(colStr)
+      const cell = mRow.getCell(col)
+      cell.value = colToMax[col]
+      cell.font = { size: 7, bold: true }
+      cell.alignment = { horizontal: 'center', vertical: 'middle' }
+    }
+    mRow.commit()
+    console.log(`[BULLETIN_FILL] MAXIMA GENERAUX ré-écrits sur TOUTES les colonnes (pas de ligne TOTAUX) : maxTJ=${computedMaxima.maxTJ} → B,C,D,I,J,O,P ; maxEX=${computedMaxima.maxEX} → E,F,K,L,Q,R ; maxTRIM=${computedMaxima.maxTRIM} → G,H,M,N,S,T ; maxAnnuel=${computedMaxima.maxAnnuel} → U,V`)
+  }
 
   // ⚠ Arrondir TOUTES les valeurs numériques à 2 décimales pour éviter
   // le dépassement de caractères dans les cellules (ex: 15.700000000000001)
@@ -2787,8 +2851,23 @@ export async function renderBulletinFromTemplate(params: {
       dataRowNumbers.push(r)
     }
     for (let r = maximaRow + 1; r < applicationRow; r++) {
+      // ⚠ POURCETAGE : ligne plus PETITE (police réduite + hauteur 12 pt)
+      // — gérée séparément juste après, hors des lignes de données compressibles.
+      if (pourcetageRow > 0 && r === pourcetageRow) continue
       bulletinWsExceljs.getRow(r).height = BULLETIN_ROW_HEIGHT
       dataRowNumbers.push(r)
+    }
+    // ⚠ Ligne POURCETAGE : réduire la taille de la ligne et des cellules.
+    //   - hauteur 12 pt (plus fine que les lignes de notes ~15 pt)
+    //   - libellé « POURCETAGE » en 9 pt (au lieu de 12)
+    //   - les valeurs sont écrites en 7 pt gras par fillPourcentagePerColumn
+    // ⚠ Hors de dataRowNumbers : la compression « 1 page A4 » ne doit PAS
+    // écraser cette hauteur (elle ne compresse que les lignes de données).
+    if (pourcetageRow > 0) {
+      bulletinWsExceljs.getRow(pourcetageRow).height = 12
+      const pLabelCell = bulletinWsExceljs.getRow(pourcetageRow).getCell(1)
+      const pFont = pLabelCell.font || {}
+      pLabelCell.font = { ...pFont, size: 9, bold: true }
     }
     bulletinWsExceljs.getRow(applicationRow).height = BULLETIN_ROW_HEIGHT
     dataRowNumbers.push(applicationRow)
@@ -2804,13 +2883,37 @@ export async function renderBulletinFromTemplate(params: {
         if (cell.value !== null && cell.value !== undefined) cell.value = null
       }
     }
+    // ⚠ Ligne SIGNATURE : plus HAUTE (30 pt au lieu de 15.5) pour laisser un
+    // petit espace où écrire / voir le NOM et la SIGNATURE. Hors de
+    // dataRowNumbers : la compression « 1 page A4 » compense sur les lignes
+    // de données (budget identique, toujours une seule page).
     if (signatureRow > 0) {
-      bulletinWsExceljs.getRow(signatureRow).height = BULLETIN_ROW_HEIGHT
-      dataRowNumbers.push(signatureRow)
+      bulletinWsExceljs.getRow(signatureRow).height = 30
       for (let c = 2; c <= 22; c++) {
         const cell = bulletinWsExceljs.getRow(signatureRow).getCell(c)
         if (cell.value !== null && cell.value !== undefined) cell.value = null
       }
+    }
+
+    // ⚠ QUADRILLER les deux premières colonnes (A et B) des lignes
+    // APPLICATION et CONDUITE : cases fermées sur les 4 côtés (haut, bas,
+    // gauche, droite). Dans le template, la cellule B de ces lignes est
+    // remplie de noir (marqueur « non applicable ») et les cases ne sont
+    // pas fermées — on la blanchit pour obtenir une vraie case où écrire.
+    {
+      const appCondThin = { style: 'thin' as const, color: { argb: 'FF000000' } }
+      for (const r of [applicationRow, conduiteRow]) {
+        if (r <= 0) continue
+        for (const c of [1, 2]) {
+          const cell = bulletinWsExceljs.getRow(r).getCell(c)
+          cell.border = { top: appCondThin, bottom: appCondThin, left: appCondThin, right: appCondThin }
+          if (c === 2) {
+            // Supprimer le fond noir du template → case blanche quadrillée
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } }
+          }
+        }
+      }
+      console.log(`[BULLETIN_RENDER] Colonnes A+B quadrillées pour APPLICATION (row ${applicationRow}) et CONDUITE (row ${conduiteRow})`)
     }
 
     // ⚠ Détecter la ligne du pied de page (footer).
@@ -2904,9 +3007,12 @@ export async function renderBulletinFromTemplate(params: {
         wrapText: true,
       }
       const origHeight = targetRow.height
-      // ⚠ Réduire la hauteur du footer pour aider à tenir sur une seule page.
-      // Avant : 150 pts minimum. Maintenant : 90 pts (suffit pour 3 lignes wrappées).
-      targetRow.height = origHeight && origHeight >= 80 ? Math.min(origHeight, 100) : 90
+      // ⚠ Hauteur du footer : plafonnée à 115 pts (au lieu de 100) pour que le
+      // bloc « LE CHEF D'ETABLISSEMENT … NOM & SIGNATURE » garde un petit
+      // espace VISIBLE sous les libellés — où écrire et voir le nom et la
+      // signature. La compression « 1 page A4 » compense sur les lignes de
+      // données (budget identique, toujours une seule page).
+      targetRow.height = origHeight && origHeight >= 80 ? Math.min(origHeight, 115) : 95
 
       // Appliquer le quadrillage complet (haut, bas, gauche, droite) sur la zone du bas
       // (de APPLICATION/CONDUITE/SIGNATURE jusqu'à actualFooterRow, colonnes A à V)
