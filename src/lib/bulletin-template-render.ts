@@ -355,25 +355,6 @@ function normalizeName(s: string | null | undefined): string {
 }
 
 
-/** Normalise un LIBELLÉ DE LIGNE du bulletin pour la comparaison :
- *  majuscules, sans accents (É→E), espaces superflus réduits, ponctuation variable
- *  retirée. « MAXIMA GÉNÉRAUX », « Maxima generaux », « MAXIMA GENERAL »
- *  et « MAXIMA GENERAUX » deviennent tous «MAXIMA GENERAUX».
- *  ⚠ CRITIQUE : les libellés des templates Excel utilisent parfois des
- *  accents (« GÉNÉRAUX »). Une comparaison toUpperCase().includes('GENERAUX')
- *  ÉCHOUE sur « GÉNÉRAUX » (É ≠ E) → la ligne MAXIMA n'est jamais remplie
- *  et le bulletin affiche les valeurs erronées du template d'origine. */
-function normalizeLabel(s: string | null | undefined): string {
-  if (!s) return ''
-  return String(s)
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '') // strip accents (É→E, È→E…)
-    .toUpperCase()
-    .replace(/\s+/g, ' ')
-    .replace(/[.:'']/g, '') // strip punctuation that varies
-    .trim()
-}
-
 /** Clé canonique d'une note, insensible aux accents et aux variantes d'écriture. */
 function canonicalGradeKey(trimester: unknown, type: unknown): string {
   const clean = (v: unknown) =>
@@ -695,7 +676,7 @@ async function fillPourcentagePerColumn(
         else aStr = String(aVal)
       } else aStr = String(aVal)
     }
-    const upper = normalizeLabel(aStr)
+    const upper = aStr.toUpperCase().trim()
     if (upper === 'TOTAUX') totauxRowNum = r
     if (upper.includes('MAXIMA')) maximaRowNum = r
   }
@@ -1000,12 +981,6 @@ async function fillBulletinSheetDirectly(
 
   // Parcourir les lignes du BULLETIN à partir de row 11
   let currentDomain = ''
-  // ⚠ RÈGLE FINALE — MAXIMA GENERAUX = SOMME DE TOUS LES SOUS-TOTAUX :
-  // toutes les branches comptent, y compris le DOMAINE DU DÉVELOPPEMENT
-  // PERSONNEL. Chaque cellule de la ligne MAXIMA GENERAUX porte la somme
-  // des sous-totaux pour SA colonne (périodes = 310, examens = 620,
-  // trimestres = 1240, annuel = 3720 sur le barème 6e/5e). Aucune ligne
-  // cours n'est exclue de la sommation.
   let sousTotalStartRow = -1 // première ligne cours du sous-total en cours
   const courseRowsForSousTotal: number[] = [] // lignes cours depuis le dernier sous-total/domaine
 
@@ -1033,8 +1008,8 @@ async function fillBulletinSheetDirectly(
     // continuation ci-dessous peut récupérer le nom de la matière depuis
     // la row précédente. Le skip se fait après la détection de continuation.
 
-    // Détecter "Sous-Total" (insensible aux accents : « SOUS-TOTAL », « Sous total »…)
-    if (normalizeLabel(colAStr).includes('SOUS-TOTAL') || normalizeLabel(colAStr).includes('SOUS TOTAL')) {
+    // Détecter "Sous-Total"
+    if (colAStr.toLowerCase().includes('sous-total') || colAStr.toLowerCase().includes('sous total')) {
       // Stocker pour recalcul APRÈS l'application différée des H, N, T, V
       // (sinon on lirait les anciennes valeurs de H avant qu'elles soient mises à jour)
       if (courseRowsForSousTotal.length > 0) {
@@ -1044,8 +1019,8 @@ async function fillBulletinSheetDirectly(
       continue
     }
 
-    // Détecter "MAXIMA" ou "TOTAL GENERAL" (insensible aux accents)
-    if (normalizeLabel(colAStr).includes('MAXIMA') || normalizeLabel(colAStr).includes('TOTAL')) {
+    // Détecter "MAXIMA" ou "TOTAL GENERAL"
+    if (colAStr.toUpperCase().includes('MAXIMA') || colAStr.toUpperCase().includes('TOTAL')) {
       // Avant le MAXIMA, vérifier s'il reste des cours sans Sous-Total
       if (courseRowsForSousTotal.length > 0) {
         isolatedCourseRows.push(...courseRowsForSousTotal)
@@ -1181,8 +1156,8 @@ async function fillBulletinSheetDirectly(
         }
         if (prevName.trim() && !prevName.toLowerCase().includes('sous-total') &&
             !prevName.toUpperCase().includes('DOMAINE') &&
-            !normalizeLabel(prevName).includes('MAXIMA') &&
-            !normalizeLabel(prevName).includes('TOTAUX') &&
+            !prevName.toUpperCase().includes('MAXIMA') &&
+            !prevName.toUpperCase().includes('TOTAUX') &&
             !prevName.toUpperCase().includes('POURC') &&
             !prevName.toUpperCase().includes('PLACE') &&
             prevName.length > 3) {
@@ -1574,33 +1549,8 @@ async function fillBulletinSheetDirectly(
       if (typeof aVal === 'object' && 'result' in aVal) aStr = String((aVal as { result?: unknown }).result ?? '')
       else aStr = String(aVal)
     }
-    // ⚠ Insensible aux accents : « MAXIMA GÉNÉRAUX » doit matcher comme
-    // « MAXIMA GENERAUX » (sinon la ligne n'est jamais remplie et le
-    // bulletin garde les valeurs erronées du template d'origine).
-    const upperLbl = normalizeLabel(aStr)
-    if (upperLbl.includes('MAXIMA') && (upperLbl.includes('GENERAL') || upperLbl.includes('GENERAUX'))) maximaRowNum = r
-    if (upperLbl === 'TOTAUX' || (upperLbl.includes('TOTAUX') && !upperLbl.includes('MAXIMA'))) totauxRowNum = r
-  }
-
-  // ⚠ REPLI — Si la ligne MAXIMA n'a pas été trouvée avec le libellé complet
-  // (« MAXIMA GENERAUX » / « MAXIMA GÉNÉRAUX »), essayer le mot-clé seul :
-  // la dernière ligne contenant « MAXIMA » (hors TOTAUX). Garantit que la
-  // ligne des sommations est TOUJOURS remplie, quel que soit le libellé
-  // exact utilisé par le template uploadé.
-  if (maximaRowNum < 0) {
-    for (let r = 11; r <= bulletinWs.rowCount; r++) {
-      const aVal = bulletinWs.getRow(r).getCell(1).value
-      let aStr = ''
-      if (aVal !== null && aVal !== undefined) {
-        if (typeof aVal === 'object' && 'result' in aVal) aStr = String((aVal as { result?: unknown }).result ?? '')
-        else aStr = String(aVal)
-      }
-      const u = normalizeLabel(aStr)
-      if (u.includes('MAXIMA') && !u.includes('TOTAUX') && !u.includes('POURC')) maximaRowNum = r
-    }
-    if (maximaRowNum > 0) {
-      console.log(`[BULLETIN_FILL] MAXIMA row détectée par repli (libellé non standard) → ligne ${maximaRowNum}`)
-    }
+    if (aStr.toUpperCase().includes('MAXIMA') && (aStr.toUpperCase().includes('GENERAL') || aStr.toUpperCase().includes('GENERAUX'))) maximaRowNum = r
+    if (aStr.toUpperCase() === 'TOTAUX' || (aStr.toUpperCase().includes('TOTAUX') && !aStr.toUpperCase().includes('MAXIMA'))) totauxRowNum = r
   }
 
   if (maximaRowNum > 0) {
@@ -1629,10 +1579,6 @@ async function fillBulletinSheetDirectly(
     // Rédaction, mais la DB a maxTJ=10).
 
     // Collecter toutes les lignes cours (depuis sous-totaux + isolés)
-    // ⚠ MAXIMA GENERAUX = SOMME DE TOUS LES SOUS-TOTAUX : toutes les
-    // branches comptent, y compris le DOMAINE DU DÉVELOPPEMENT PERSONNEL.
-    // Périodes = 310, examens = 620, trimestres = 1240 (barème 6e/5e) :
-    // aucune ligne cours n'est exclue de la sommation.
     const allCourseRowsForMaxima = new Set<number>()
     for (const st of sousTotalsToRecalc) {
       for (const cr of st.courseRows) allCourseRowsForMaxima.add(cr)
@@ -1693,12 +1639,8 @@ async function fillBulletinSheetDirectly(
     console.log(`[BULLETIN_FILL] MAXIMA exacts par cours: maxTJ=${totalMaxTJ}, maxEX=${totalMaxEX}, maxTRIM=${totalMaxTRIM}, maxAnnuel=${totalMaxAnnuel} (${exactCount}/${allCourseRowsForMaxima.size} lignes exactes)`)
 
     // Si aucun sujet matché, fallback : sommer depuis les sous-totaux + isolés
-    // (tous les sous-totaux, toutes branches)
     if (!hasAnyMatchedSubject) {
-      const rowsToSum = [
-        ...sousTotalsToRecalc.map(st => st.rowNum),
-        ...isolatedCourseRows,
-      ]
+      const rowsToSum = [...sousTotalsToRecalc.map(st => st.rowNum), ...isolatedCourseRows]
       for (const rowNum of rowsToSum) {
         const getNum = (col: number): number => {
           const v = bulletinWs.getRow(rowNum).getCell(col).value
@@ -1755,14 +1697,13 @@ async function fillBulletinSheetDirectly(
       // Les sous-totaux ont déjà été recalculés (ils contiennent les sommes correctes
       // des cours de leur section). Les cours isolés (comme LECT-ECRIT) sont ajoutés
       // directement. Cela correspond à la structure du template.
-      // ⚠ MAXIMA GENERAUX = somme de TOUS les sous-totaux : la ligne TOTAUX
-      // (points de l'élève) somme également toutes les branches, le
-      // DOMAINE DU DÉVELOPPEMENT PERSONNEL compris, pour que POURCENTAGE =
-      // TOTAUX / MAXIMA GENERAUX reste cohérent (numérateur et
-      // dénominateur sur les mêmes sous-totaux).
       const rowsToSumForTotaux: number[] = []
-      for (const st of sousTotalsToRecalc) rowsToSumForTotaux.push(st.rowNum)  // sous-total row
-      for (const ir of isolatedCourseRows) rowsToSumForTotaux.push(ir)  // isolated course row
+      for (const st of sousTotalsToRecalc) {
+        rowsToSumForTotaux.push(st.rowNum)  // sous-total row
+      }
+      for (const ir of isolatedCourseRows) {
+        rowsToSumForTotaux.push(ir)  // isolated course row
+      }
       
       // Colonnes de notes à sommer
       const gradeColsToSum = [3, 4, 6, 8, 9, 10, 12, 14, 15, 16, 18, 20, 22]
@@ -1959,15 +1900,10 @@ async function fillBulletinSheetDirectly(
           
           // Calculer le pourcentage pour chaque colonne de notes (C-V)
           // ⚠ fallback : si le template n'a PAS de ligne TOTAUX (5ème/6ème),
-          // on somme directement les lignes SOUS-TOTAL + les cours isolés
-          // (toutes branches, Développement Personnel compris — mêmes lignes
-          // que le MAXIMA GENERAUX, pour un rapport cohérent).
+          // on somme directement les lignes SOUS-TOTAL + les cours isolés.
           await fillPourcentagePerColumn(
             bulletinWs, rowNum, colNum + 1, student, schoolYear, db,
-            [
-              ...sousTotalsToRecalc.map(st => st.rowNum),
-              ...isolatedCourseRows,
-            ],
+            [...sousTotalsToRecalc.map(st => st.rowNum), ...isolatedCourseRows],
           )
           
           // Vider les colonnes non-sélectionnées
@@ -2155,20 +2091,9 @@ async function fillBulletinSheetDirectly(
   console.log(`[BULLETIN_FILL] Final cleanup: clearing ${colsToClear.size} columns in all rows`)
   bulletinWs.eachRow({ includeEmpty: true }, (row, rowNum) => {
     if (rowNum < 11) return // Skip headers (rows 1-10)
-    // ⚠ BANNIÈRES FUSIONNÉES (titres de domaines/sous-domaines : A11:V11
-    // « DOMAINE DES LANGUES », A12:V12 « LANGUES CONGOLAISES », …,
-    // A53:V53 « DOMAINE DU DÉVELOPPEMENT PERSONNEL ») : dans ExcelJS,
-    // écrire dans une cellule ESCLAVE d'une fusion écrit dans la cellule
-    // MAÎTRE (col A ou B). Vider les colonnes non-sélectionnées sur ces
-    // lignes EFFAÇAIT les titres de sections des exports filtrés
-    // (1er/2eme/3eme, p1…p6, examen). On saute donc toutes les colonnes
-    // couvertes par une bannière fusionnée de la ligne.
-    const bannerRange = bannerRowMasters.get(rowNum)
     for (const col of colsToClear) {
       // Ne pas vider les cellules qui ont été explicitement définies
       if (overrideKeys.has(`${rowNum}_${col}`)) continue
-      // Ne pas toucher aux cellules d'une bannière fusionnée (titre)
-      if (bannerRange && col >= bannerRange.left && col <= bannerRange.right) continue
       const cell = row.getCell(col)
       if (cell.value !== null && cell.value !== undefined) {
         cell.value = null
@@ -2939,7 +2864,7 @@ export async function renderBulletinFromTemplate(params: {
           else aStr = String(aVal)
         } else aStr = String(aVal)
       }
-      const upper = normalizeLabel(aStr)
+      const upper = aStr.toUpperCase().trim()
       if (upper.includes('MAXIMA')) maximaRow = r
       if (upper === 'TOTAUX') totauxRow = r
       if (upper.includes('POURC')) pourcetageRow = r
@@ -3811,28 +3736,13 @@ export async function renderBulletinFromTemplate(params: {
           aStr = String(aVal)
         }
       }
-      const upper = normalizeLabel(aStr)
+      const upper = aStr.toUpperCase().trim()
       if (upper === 'TOTAUX' || (upper.includes('TOTAUX') && !upper.includes('MAXIMA'))) {
         totauxRowNum = r
       }
       if (upper.includes('MAXIMA') && (upper.includes('GENERAL') || upper.includes('GENERAUX'))) {
         maximaRowNum = r
         break
-      }
-    }
-    // ⚠ REPLI accentué : libellé « MAXIMA » seul (ex. « MAXIMA GÉNÉRAUX »
-    // avec accent, « MAXIMA » court). annualMax doit rester lu depuis la
-    // VRAIE ligne des maxima même si le libellé complet ne matche pas.
-    if (maximaRowNum < 0) {
-      for (let r = 1; r <= bulletinWsExceljs.rowCount; r++) {
-        const aVal2 = bulletinWsExceljs.getRow(r).getCell(1).value
-        let aStr2 = ''
-        if (aVal2 !== null && aVal2 !== undefined) {
-          if (typeof aVal2 === 'object' && 'result' in aVal2) aStr2 = String((aVal2 as { result?: unknown }).result ?? '')
-          else aStr2 = String(aVal2)
-        }
-        const u2 = normalizeLabel(aStr2)
-        if (u2.includes('MAXIMA') && !u2.includes('TOTAUX') && !u2.includes('POURC')) maximaRowNum = r
       }
     }
     // Lire TOTAUX col V (22) = total obtenu annuel
