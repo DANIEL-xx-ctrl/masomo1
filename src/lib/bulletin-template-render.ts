@@ -355,6 +355,25 @@ function normalizeName(s: string | null | undefined): string {
 }
 
 
+/** Normalise un LIBELLÉ DE LIGNE du bulletin pour la comparaison :
+ *  majuscules, sans accents (É→E), espaces superflus réduits, ponctuation variable
+ *  retirée. « MAXIMA GÉNÉRAUX », « Maxima generaux », « MAXIMA GENERAL »
+ *  et « MAXIMA GENERAUX » deviennent tous «MAXIMA GENERAUX».
+ *  ⚠ CRITIQUE : les libellés des templates Excel utilisent parfois des
+ *  accents (« GÉNÉRAUX »). Une comparaison toUpperCase().includes('GENERAUX')
+ *  ÉCHOUE sur « GÉNÉRAUX » (É ≠ E) → la ligne MAXIMA n'est jamais remplie
+ *  et le bulletin affiche les valeurs erronées du template d'origine. */
+function normalizeLabel(s: string | null | undefined): string {
+  if (!s) return ''
+  return String(s)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '') // strip accents (É→E, È→E…)
+    .toUpperCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[.:'']/g, '') // strip punctuation that varies
+    .trim()
+}
+
 /** Clé canonique d'une note, insensible aux accents et aux variantes d'écriture. */
 function canonicalGradeKey(trimester: unknown, type: unknown): string {
   const clean = (v: unknown) =>
@@ -676,7 +695,7 @@ async function fillPourcentagePerColumn(
         else aStr = String(aVal)
       } else aStr = String(aVal)
     }
-    const upper = aStr.toUpperCase().trim()
+    const upper = normalizeLabel(aStr)
     if (upper === 'TOTAUX') totauxRowNum = r
     if (upper.includes('MAXIMA')) maximaRowNum = r
   }
@@ -1008,8 +1027,8 @@ async function fillBulletinSheetDirectly(
     // continuation ci-dessous peut récupérer le nom de la matière depuis
     // la row précédente. Le skip se fait après la détection de continuation.
 
-    // Détecter "Sous-Total"
-    if (colAStr.toLowerCase().includes('sous-total') || colAStr.toLowerCase().includes('sous total')) {
+    // Détecter "Sous-Total" (insensible aux accents : « SOUS-TOTAL », « Sous total »…)
+    if (normalizeLabel(colAStr).includes('SOUS-TOTAL') || normalizeLabel(colAStr).includes('SOUS TOTAL')) {
       // Stocker pour recalcul APRÈS l'application différée des H, N, T, V
       // (sinon on lirait les anciennes valeurs de H avant qu'elles soient mises à jour)
       if (courseRowsForSousTotal.length > 0) {
@@ -1019,8 +1038,8 @@ async function fillBulletinSheetDirectly(
       continue
     }
 
-    // Détecter "MAXIMA" ou "TOTAL GENERAL"
-    if (colAStr.toUpperCase().includes('MAXIMA') || colAStr.toUpperCase().includes('TOTAL')) {
+    // Détecter "MAXIMA" ou "TOTAL GENERAL" (insensible aux accents)
+    if (normalizeLabel(colAStr).includes('MAXIMA') || normalizeLabel(colAStr).includes('TOTAL')) {
       // Avant le MAXIMA, vérifier s'il reste des cours sans Sous-Total
       if (courseRowsForSousTotal.length > 0) {
         isolatedCourseRows.push(...courseRowsForSousTotal)
@@ -1156,8 +1175,8 @@ async function fillBulletinSheetDirectly(
         }
         if (prevName.trim() && !prevName.toLowerCase().includes('sous-total') &&
             !prevName.toUpperCase().includes('DOMAINE') &&
-            !prevName.toUpperCase().includes('MAXIMA') &&
-            !prevName.toUpperCase().includes('TOTAUX') &&
+            !normalizeLabel(prevName).includes('MAXIMA') &&
+            !normalizeLabel(prevName).includes('TOTAUX') &&
             !prevName.toUpperCase().includes('POURC') &&
             !prevName.toUpperCase().includes('PLACE') &&
             prevName.length > 3) {
@@ -1549,8 +1568,33 @@ async function fillBulletinSheetDirectly(
       if (typeof aVal === 'object' && 'result' in aVal) aStr = String((aVal as { result?: unknown }).result ?? '')
       else aStr = String(aVal)
     }
-    if (aStr.toUpperCase().includes('MAXIMA') && (aStr.toUpperCase().includes('GENERAL') || aStr.toUpperCase().includes('GENERAUX'))) maximaRowNum = r
-    if (aStr.toUpperCase() === 'TOTAUX' || (aStr.toUpperCase().includes('TOTAUX') && !aStr.toUpperCase().includes('MAXIMA'))) totauxRowNum = r
+    // ⚠ Insensible aux accents : « MAXIMA GÉNÉRAUX » doit matcher comme
+    // « MAXIMA GENERAUX » (sinon la ligne n'est jamais remplie et le
+    // bulletin garde les valeurs erronées du template d'origine).
+    const upperLbl = normalizeLabel(aStr)
+    if (upperLbl.includes('MAXIMA') && (upperLbl.includes('GENERAL') || upperLbl.includes('GENERAUX'))) maximaRowNum = r
+    if (upperLbl === 'TOTAUX' || (upperLbl.includes('TOTAUX') && !upperLbl.includes('MAXIMA'))) totauxRowNum = r
+  }
+
+  // ⚠ REPLI — Si la ligne MAXIMA n'a pas été trouvée avec le libellé complet
+  // (« MAXIMA GENERAUX » / « MAXIMA GÉNÉRAUX »), essayer le mot-clé seul :
+  // la dernière ligne contenant « MAXIMA » (hors TOTAUX). Garantit que la
+  // ligne des sommations est TOUJOURS remplie, quel que soit le libellé
+  // exact utilisé par le template uploadé.
+  if (maximaRowNum < 0) {
+    for (let r = 11; r <= bulletinWs.rowCount; r++) {
+      const aVal = bulletinWs.getRow(r).getCell(1).value
+      let aStr = ''
+      if (aVal !== null && aVal !== undefined) {
+        if (typeof aVal === 'object' && 'result' in aVal) aStr = String((aVal as { result?: unknown }).result ?? '')
+        else aStr = String(aVal)
+      }
+      const u = normalizeLabel(aStr)
+      if (u.includes('MAXIMA') && !u.includes('TOTAUX') && !u.includes('POURC')) maximaRowNum = r
+    }
+    if (maximaRowNum > 0) {
+      console.log(`[BULLETIN_FILL] MAXIMA row détectée par repli (libellé non standard) → ligne ${maximaRowNum}`)
+    }
   }
 
   if (maximaRowNum > 0) {
@@ -2864,7 +2908,7 @@ export async function renderBulletinFromTemplate(params: {
           else aStr = String(aVal)
         } else aStr = String(aVal)
       }
-      const upper = aStr.toUpperCase().trim()
+      const upper = normalizeLabel(aStr)
       if (upper.includes('MAXIMA')) maximaRow = r
       if (upper === 'TOTAUX') totauxRow = r
       if (upper.includes('POURC')) pourcetageRow = r
@@ -3736,13 +3780,28 @@ export async function renderBulletinFromTemplate(params: {
           aStr = String(aVal)
         }
       }
-      const upper = aStr.toUpperCase().trim()
+      const upper = normalizeLabel(aStr)
       if (upper === 'TOTAUX' || (upper.includes('TOTAUX') && !upper.includes('MAXIMA'))) {
         totauxRowNum = r
       }
       if (upper.includes('MAXIMA') && (upper.includes('GENERAL') || upper.includes('GENERAUX'))) {
         maximaRowNum = r
         break
+      }
+    }
+    // ⚠ REPLI accentué : libellé « MAXIMA » seul (ex. « MAXIMA GÉNÉRAUX »
+    // avec accent, « MAXIMA » court). annualMax doit rester lu depuis la
+    // VRAIE ligne des maxima même si le libellé complet ne matche pas.
+    if (maximaRowNum < 0) {
+      for (let r = 1; r <= bulletinWsExceljs.rowCount; r++) {
+        const aVal2 = bulletinWsExceljs.getRow(r).getCell(1).value
+        let aStr2 = ''
+        if (aVal2 !== null && aVal2 !== undefined) {
+          if (typeof aVal2 === 'object' && 'result' in aVal2) aStr2 = String((aVal2 as { result?: unknown }).result ?? '')
+          else aStr2 = String(aVal2)
+        }
+        const u2 = normalizeLabel(aStr2)
+        if (u2.includes('MAXIMA') && !u2.includes('TOTAUX') && !u2.includes('POURC')) maximaRowNum = r
       }
     }
     // Lire TOTAUX col V (22) = total obtenu annuel
