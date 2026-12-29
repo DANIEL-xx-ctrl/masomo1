@@ -1000,23 +1000,12 @@ async function fillBulletinSheetDirectly(
 
   // Parcourir les lignes du BULLETIN à partir de row 11
   let currentDomain = ''
-  // ⚠ RÈGLE DPC — MAXIMA GENERAUX = SOMME DES SOUS-TOTAUX DES BRANCHES
-  // COMPTÉES. Le DOMAINE DU DÉVELOPPEMENT PERSONNEL (Init. Trav. Prod.,
-  // Éd. phys. & sportive, Religion) reste affiché sur le bulletin avec son
-  // propre sous-total, mais ses cours NE COMPTENT PAS dans la ligne
-  // MAXIMA GENERAUX (1re période = Σ sous-totaux des 9 branches : Langues
-  // congolaises, Français, Lect-écriture cong./franç., Mathématique,
-  // Sciences, Technologie, Univers social, Éducation artistique).
-  // On suit donc le domaine PRINCIPAL (ligne « DOMAINE … ») de chaque
-  // ligne cours pour pouvoir l'exclure des sommations générales.
-  let currentMainDomain = ''
-  const courseRowMainDomain = new Map<number, string>()
-  const isDevPersoDomain = (domain: string): boolean => {
-    const d = normalizeLabel(domain)
-    return d.includes('DEVELOPPEMENT') && d.includes('PERSONNEL')
-  }
-  const isExcludedFromMaxima = (rowNum: number): boolean =>
-    isDevPersoDomain(courseRowMainDomain.get(rowNum) || '')
+  // ⚠ RÈGLE FINALE — MAXIMA GENERAUX = SOMME DE TOUS LES SOUS-TOTAUX :
+  // toutes les branches comptent, y compris le DOMAINE DU DÉVELOPPEMENT
+  // PERSONNEL. Chaque cellule de la ligne MAXIMA GENERAUX porte la somme
+  // des sous-totaux pour SA colonne (périodes = 310, examens = 620,
+  // trimestres = 1240, annuel = 3720 sur le barème 6e/5e). Aucune ligne
+  // cours n'est exclue de la sommation.
   let sousTotalStartRow = -1 // première ligne cours du sous-total en cours
   const courseRowsForSousTotal: number[] = [] // lignes cours depuis le dernier sous-total/domaine
 
@@ -1100,7 +1089,6 @@ async function fillBulletinSheetDirectly(
       }
       courseRowsForSousTotal.length = 0
       currentDomain = colAStr
-      currentMainDomain = colAStr
       continue
     }
     // Sous-domaines (FRANCAIS, LANGUES CONGOLAISES, MATHEMATIQUES, etc.)
@@ -1401,9 +1389,6 @@ async function fillBulletinSheetDirectly(
       }
 
       row.commit()
-      // Mémoriser le domaine principal de cette ligne cours (pour exclure
-      // le DOMAINE DU DÉVELOPPEMENT PERSONNEL des maxima généraux)
-      courseRowMainDomain.set(rowNum, currentMainDomain)
       // Si ce cours vient après un sous-titre LECT, c'est un cours isolé
       // (pas de Sous-Total propre) → ajouter à isolatedCourseRows
       if (isAfterLECTSubTitle) {
@@ -1498,8 +1483,6 @@ async function fillBulletinSheetDirectly(
           annuel: readUnmatchedMax(21),
         })
       }
-      // Mémoriser aussi le domaine principal des cours sans match DB
-      courseRowMainDomain.set(rowNum, currentMainDomain)
       if (isAfterLECTSubTitle) {
         isolatedCourseRows.push(rowNum)
         isAfterLECTSubTitle = false
@@ -1646,27 +1629,15 @@ async function fillBulletinSheetDirectly(
     // Rédaction, mais la DB a maxTJ=10).
 
     // Collecter toutes les lignes cours (depuis sous-totaux + isolés)
-    // ⚠ RÈGLE DPC — MAXIMA GENERAUX = somme des sous-totaux des branches
-    // COMPTÉES : les cours du DOMAINE DU DÉVELOPPEMENT PERSONNEL (Init.
-    // Trav. Prod., Éd. phys. & sportive, Religion) sont EXCLUS de la
-    // sommation — ils restent affichés avec leur propre sous-total mais
-    // ne comptent pas dans les maxima généraux (première période, examens,
-    // trimestres et annuel).
-    let excludedFromMaximaCount = 0
+    // ⚠ MAXIMA GENERAUX = SOMME DE TOUS LES SOUS-TOTAUX : toutes les
+    // branches comptent, y compris le DOMAINE DU DÉVELOPPEMENT PERSONNEL.
+    // Périodes = 310, examens = 620, trimestres = 1240 (barème 6e/5e) :
+    // aucune ligne cours n'est exclue de la sommation.
     const allCourseRowsForMaxima = new Set<number>()
     for (const st of sousTotalsToRecalc) {
-      for (const cr of st.courseRows) {
-        if (isExcludedFromMaxima(cr)) { excludedFromMaximaCount++; continue }
-        allCourseRowsForMaxima.add(cr)
-      }
+      for (const cr of st.courseRows) allCourseRowsForMaxima.add(cr)
     }
-    for (const ir of isolatedCourseRows) {
-      if (isExcludedFromMaxima(ir)) { excludedFromMaximaCount++; continue }
-      allCourseRowsForMaxima.add(ir)
-    }
-    if (excludedFromMaximaCount > 0) {
-      console.log(`[BULLETIN_FILL] MAXIMA GENERAUX : ${excludedFromMaximaCount} ligne(s) du DOMAINE DU DÉVELOPPEMENT PERSONNEL exclue(s) de la sommation (règle DPC : somme des sous-totaux des branches comptées)`)
-    }
+    for (const ir of isolatedCourseRows) allCourseRowsForMaxima.add(ir)
 
     // Fonction pour lire une valeur numérique depuis une cellule
     const readCellNum = (rowNum: number, col: number): number => {
@@ -1722,11 +1693,11 @@ async function fillBulletinSheetDirectly(
     console.log(`[BULLETIN_FILL] MAXIMA exacts par cours: maxTJ=${totalMaxTJ}, maxEX=${totalMaxEX}, maxTRIM=${totalMaxTRIM}, maxAnnuel=${totalMaxAnnuel} (${exactCount}/${allCourseRowsForMaxima.size} lignes exactes)`)
 
     // Si aucun sujet matché, fallback : sommer depuis les sous-totaux + isolés
-    // (hors DOMAINE DU DÉVELOPPEMENT PERSONNEL, même règle d'exclusion)
+    // (tous les sous-totaux, toutes branches)
     if (!hasAnyMatchedSubject) {
       const rowsToSum = [
-        ...sousTotalsToRecalc.filter(st => !st.courseRows.some(cr => isExcludedFromMaxima(cr))).map(st => st.rowNum),
-        ...isolatedCourseRows.filter(r => !isExcludedFromMaxima(r)),
+        ...sousTotalsToRecalc.map(st => st.rowNum),
+        ...isolatedCourseRows,
       ]
       for (const rowNum of rowsToSum) {
         const getNum = (col: number): number => {
@@ -1784,22 +1755,14 @@ async function fillBulletinSheetDirectly(
       // Les sous-totaux ont déjà été recalculés (ils contiennent les sommes correctes
       // des cours de leur section). Les cours isolés (comme LECT-ECRIT) sont ajoutés
       // directement. Cela correspond à la structure du template.
-      // ⚠ RÈGLE DPC : comme pour MAXIMA GENERAUX, la ligne TOTAUX (points de
-      // l'élève) ne somme que les branches comptées — le sous-total du
-      // DOMAINE DU DÉVELOPPEMENT PERSONNEL et ses cours isolés éventuels
-      // sont exclus, pour que POURCENTAGE = TOTAUX / MAXIMA GENERAUX reste
-      // cohérent (numérateur et dénominateur sur les mêmes branches).
+      // ⚠ MAXIMA GENERAUX = somme de TOUS les sous-totaux : la ligne TOTAUX
+      // (points de l'élève) somme également toutes les branches, le
+      // DOMAINE DU DÉVELOPPEMENT PERSONNEL compris, pour que POURCENTAGE =
+      // TOTAUX / MAXIMA GENERAUX reste cohérent (numérateur et
+      // dénominateur sur les mêmes sous-totaux).
       const rowsToSumForTotaux: number[] = []
-      for (const st of sousTotalsToRecalc) {
-        if (!st.courseRows.some(cr => isExcludedFromMaxima(cr))) {
-          rowsToSumForTotaux.push(st.rowNum)  // sous-total row
-        }
-      }
-      for (const ir of isolatedCourseRows) {
-        if (!isExcludedFromMaxima(ir)) {
-          rowsToSumForTotaux.push(ir)  // isolated course row
-        }
-      }
+      for (const st of sousTotalsToRecalc) rowsToSumForTotaux.push(st.rowNum)  // sous-total row
+      for (const ir of isolatedCourseRows) rowsToSumForTotaux.push(ir)  // isolated course row
       
       // Colonnes de notes à sommer
       const gradeColsToSum = [3, 4, 6, 8, 9, 10, 12, 14, 15, 16, 18, 20, 22]
@@ -1996,15 +1959,14 @@ async function fillBulletinSheetDirectly(
           
           // Calculer le pourcentage pour chaque colonne de notes (C-V)
           // ⚠ fallback : si le template n'a PAS de ligne TOTAUX (5ème/6ème),
-          // on somme directement les lignes SOUS-TOTAL + les cours isolés.
-          // ⚠ RÈGLE DPC : le numérateur du pourcentage somme les mêmes
-          // branches que le MAXIMA GENERAUX (dénominateur) — hors DOMAINE
-          // DU DÉVELOPPEMENT PERSONNEL.
+          // on somme directement les lignes SOUS-TOTAL + les cours isolés
+          // (toutes branches, Développement Personnel compris — mêmes lignes
+          // que le MAXIMA GENERAUX, pour un rapport cohérent).
           await fillPourcentagePerColumn(
             bulletinWs, rowNum, colNum + 1, student, schoolYear, db,
             [
-              ...sousTotalsToRecalc.filter(st => !st.courseRows.some(cr => isExcludedFromMaxima(cr))).map(st => st.rowNum),
-              ...isolatedCourseRows.filter(r => !isExcludedFromMaxima(r)),
+              ...sousTotalsToRecalc.map(st => st.rowNum),
+              ...isolatedCourseRows,
             ],
           )
           
