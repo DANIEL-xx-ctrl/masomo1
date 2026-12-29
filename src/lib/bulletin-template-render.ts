@@ -1000,6 +1000,23 @@ async function fillBulletinSheetDirectly(
 
   // Parcourir les lignes du BULLETIN à partir de row 11
   let currentDomain = ''
+  // ⚠ RÈGLE DPC — MAXIMA GENERAUX = SOMME DES SOUS-TOTAUX DES BRANCHES
+  // COMPTÉES. Le DOMAINE DU DÉVELOPPEMENT PERSONNEL (Init. Trav. Prod.,
+  // Éd. phys. & sportive, Religion) reste affiché sur le bulletin avec son
+  // propre sous-total, mais ses cours NE COMPTENT PAS dans la ligne
+  // MAXIMA GENERAUX (1re période = Σ sous-totaux des 9 branches : Langues
+  // congolaises, Français, Lect-écriture cong./franç., Mathématique,
+  // Sciences, Technologie, Univers social, Éducation artistique).
+  // On suit donc le domaine PRINCIPAL (ligne « DOMAINE … ») de chaque
+  // ligne cours pour pouvoir l'exclure des sommations générales.
+  let currentMainDomain = ''
+  const courseRowMainDomain = new Map<number, string>()
+  const isDevPersoDomain = (domain: string): boolean => {
+    const d = normalizeLabel(domain)
+    return d.includes('DEVELOPPEMENT') && d.includes('PERSONNEL')
+  }
+  const isExcludedFromMaxima = (rowNum: number): boolean =>
+    isDevPersoDomain(courseRowMainDomain.get(rowNum) || '')
   let sousTotalStartRow = -1 // première ligne cours du sous-total en cours
   const courseRowsForSousTotal: number[] = [] // lignes cours depuis le dernier sous-total/domaine
 
@@ -1083,6 +1100,7 @@ async function fillBulletinSheetDirectly(
       }
       courseRowsForSousTotal.length = 0
       currentDomain = colAStr
+      currentMainDomain = colAStr
       continue
     }
     // Sous-domaines (FRANCAIS, LANGUES CONGOLAISES, MATHEMATIQUES, etc.)
@@ -1383,6 +1401,9 @@ async function fillBulletinSheetDirectly(
       }
 
       row.commit()
+      // Mémoriser le domaine principal de cette ligne cours (pour exclure
+      // le DOMAINE DU DÉVELOPPEMENT PERSONNEL des maxima généraux)
+      courseRowMainDomain.set(rowNum, currentMainDomain)
       // Si ce cours vient après un sous-titre LECT, c'est un cours isolé
       // (pas de Sous-Total propre) → ajouter à isolatedCourseRows
       if (isAfterLECTSubTitle) {
@@ -1477,6 +1498,8 @@ async function fillBulletinSheetDirectly(
           annuel: readUnmatchedMax(21),
         })
       }
+      // Mémoriser aussi le domaine principal des cours sans match DB
+      courseRowMainDomain.set(rowNum, currentMainDomain)
       if (isAfterLECTSubTitle) {
         isolatedCourseRows.push(rowNum)
         isAfterLECTSubTitle = false
@@ -1623,11 +1646,27 @@ async function fillBulletinSheetDirectly(
     // Rédaction, mais la DB a maxTJ=10).
 
     // Collecter toutes les lignes cours (depuis sous-totaux + isolés)
+    // ⚠ RÈGLE DPC — MAXIMA GENERAUX = somme des sous-totaux des branches
+    // COMPTÉES : les cours du DOMAINE DU DÉVELOPPEMENT PERSONNEL (Init.
+    // Trav. Prod., Éd. phys. & sportive, Religion) sont EXCLUS de la
+    // sommation — ils restent affichés avec leur propre sous-total mais
+    // ne comptent pas dans les maxima généraux (première période, examens,
+    // trimestres et annuel).
+    let excludedFromMaximaCount = 0
     const allCourseRowsForMaxima = new Set<number>()
     for (const st of sousTotalsToRecalc) {
-      for (const cr of st.courseRows) allCourseRowsForMaxima.add(cr)
+      for (const cr of st.courseRows) {
+        if (isExcludedFromMaxima(cr)) { excludedFromMaximaCount++; continue }
+        allCourseRowsForMaxima.add(cr)
+      }
     }
-    for (const ir of isolatedCourseRows) allCourseRowsForMaxima.add(ir)
+    for (const ir of isolatedCourseRows) {
+      if (isExcludedFromMaxima(ir)) { excludedFromMaximaCount++; continue }
+      allCourseRowsForMaxima.add(ir)
+    }
+    if (excludedFromMaximaCount > 0) {
+      console.log(`[BULLETIN_FILL] MAXIMA GENERAUX : ${excludedFromMaximaCount} ligne(s) du DOMAINE DU DÉVELOPPEMENT PERSONNEL exclue(s) de la sommation (règle DPC : somme des sous-totaux des branches comptées)`)
+    }
 
     // Fonction pour lire une valeur numérique depuis une cellule
     const readCellNum = (rowNum: number, col: number): number => {
@@ -1683,8 +1722,12 @@ async function fillBulletinSheetDirectly(
     console.log(`[BULLETIN_FILL] MAXIMA exacts par cours: maxTJ=${totalMaxTJ}, maxEX=${totalMaxEX}, maxTRIM=${totalMaxTRIM}, maxAnnuel=${totalMaxAnnuel} (${exactCount}/${allCourseRowsForMaxima.size} lignes exactes)`)
 
     // Si aucun sujet matché, fallback : sommer depuis les sous-totaux + isolés
+    // (hors DOMAINE DU DÉVELOPPEMENT PERSONNEL, même règle d'exclusion)
     if (!hasAnyMatchedSubject) {
-      const rowsToSum = [...sousTotalsToRecalc.map(st => st.rowNum), ...isolatedCourseRows]
+      const rowsToSum = [
+        ...sousTotalsToRecalc.filter(st => !st.courseRows.some(cr => isExcludedFromMaxima(cr))).map(st => st.rowNum),
+        ...isolatedCourseRows.filter(r => !isExcludedFromMaxima(r)),
+      ]
       for (const rowNum of rowsToSum) {
         const getNum = (col: number): number => {
           const v = bulletinWs.getRow(rowNum).getCell(col).value
@@ -1741,12 +1784,21 @@ async function fillBulletinSheetDirectly(
       // Les sous-totaux ont déjà été recalculés (ils contiennent les sommes correctes
       // des cours de leur section). Les cours isolés (comme LECT-ECRIT) sont ajoutés
       // directement. Cela correspond à la structure du template.
+      // ⚠ RÈGLE DPC : comme pour MAXIMA GENERAUX, la ligne TOTAUX (points de
+      // l'élève) ne somme que les branches comptées — le sous-total du
+      // DOMAINE DU DÉVELOPPEMENT PERSONNEL et ses cours isolés éventuels
+      // sont exclus, pour que POURCENTAGE = TOTAUX / MAXIMA GENERAUX reste
+      // cohérent (numérateur et dénominateur sur les mêmes branches).
       const rowsToSumForTotaux: number[] = []
       for (const st of sousTotalsToRecalc) {
-        rowsToSumForTotaux.push(st.rowNum)  // sous-total row
+        if (!st.courseRows.some(cr => isExcludedFromMaxima(cr))) {
+          rowsToSumForTotaux.push(st.rowNum)  // sous-total row
+        }
       }
       for (const ir of isolatedCourseRows) {
-        rowsToSumForTotaux.push(ir)  // isolated course row
+        if (!isExcludedFromMaxima(ir)) {
+          rowsToSumForTotaux.push(ir)  // isolated course row
+        }
       }
       
       // Colonnes de notes à sommer
@@ -1945,9 +1997,15 @@ async function fillBulletinSheetDirectly(
           // Calculer le pourcentage pour chaque colonne de notes (C-V)
           // ⚠ fallback : si le template n'a PAS de ligne TOTAUX (5ème/6ème),
           // on somme directement les lignes SOUS-TOTAL + les cours isolés.
+          // ⚠ RÈGLE DPC : le numérateur du pourcentage somme les mêmes
+          // branches que le MAXIMA GENERAUX (dénominateur) — hors DOMAINE
+          // DU DÉVELOPPEMENT PERSONNEL.
           await fillPourcentagePerColumn(
             bulletinWs, rowNum, colNum + 1, student, schoolYear, db,
-            [...sousTotalsToRecalc.map(st => st.rowNum), ...isolatedCourseRows],
+            [
+              ...sousTotalsToRecalc.filter(st => !st.courseRows.some(cr => isExcludedFromMaxima(cr))).map(st => st.rowNum),
+              ...isolatedCourseRows.filter(r => !isExcludedFromMaxima(r)),
+            ],
           )
           
           // Vider les colonnes non-sélectionnées
@@ -2135,9 +2193,20 @@ async function fillBulletinSheetDirectly(
   console.log(`[BULLETIN_FILL] Final cleanup: clearing ${colsToClear.size} columns in all rows`)
   bulletinWs.eachRow({ includeEmpty: true }, (row, rowNum) => {
     if (rowNum < 11) return // Skip headers (rows 1-10)
+    // ⚠ BANNIÈRES FUSIONNÉES (titres de domaines/sous-domaines : A11:V11
+    // « DOMAINE DES LANGUES », A12:V12 « LANGUES CONGOLAISES », …,
+    // A53:V53 « DOMAINE DU DÉVELOPPEMENT PERSONNEL ») : dans ExcelJS,
+    // écrire dans une cellule ESCLAVE d'une fusion écrit dans la cellule
+    // MAÎTRE (col A ou B). Vider les colonnes non-sélectionnées sur ces
+    // lignes EFFAÇAIT les titres de sections des exports filtrés
+    // (1er/2eme/3eme, p1…p6, examen). On saute donc toutes les colonnes
+    // couvertes par une bannière fusionnée de la ligne.
+    const bannerRange = bannerRowMasters.get(rowNum)
     for (const col of colsToClear) {
       // Ne pas vider les cellules qui ont été explicitement définies
       if (overrideKeys.has(`${rowNum}_${col}`)) continue
+      // Ne pas toucher aux cellules d'une bannière fusionnée (titre)
+      if (bannerRange && col >= bannerRange.left && col <= bannerRange.right) continue
       const cell = row.getCell(col)
       if (cell.value !== null && cell.value !== undefined) {
         cell.value = null
