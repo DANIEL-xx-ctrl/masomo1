@@ -1537,11 +1537,49 @@ async function fillBulletinSheetDirectly(
   //   Sous-Total + les cours isolés.
   let maximaRowNum = -1
   let totauxRowNum = -1
-  // ⚠ Totaux MAXIMA calculés — remontés à la portée de la fonction pour pouvoir
-  // ré-écrire la ligne MAXIMA GENERAUX APRÈS le nettoyage final des colonnes
-  // non-sélectionnées (voir plus bas : « additionner les maxima généraux à
-  // toutes les périodes et examens », quel que soit le filtre d'export).
-  let computedMaxima: { maxTJ: number; maxEX: number; maxTRIM: number; maxAnnuel: number } | null = null
+
+  // ⚠ RÈGLE TEMPLATE (formule) — MAXIMA GENERAUX = SOMME DES SOUS-TOTAUX +
+  // COURS ISOLÉS (LECT), colonne par colonne, en suivant la formule du
+  // template : =SOMME(C16;C22;C24;C26;C34;C38;C41;C47;C52;C58).
+  // Les 10 lignes référencées par la formule = les 8 lignes « Sous-Total »
+  // (16, 22, 34, 38, 41, 47, 52, 58) + les 2 cours isolés LECT (24, 26) —
+  // exactement les lignes collectées dans sousTotalsToRecalc +
+  // isolatedCourseRows. Chaque cellule de la ligne MAXIMA GENERAUX porte la
+  // somme des sous-totaux de SA colonne :
+  //   - colonnes MAX (B, E, G, K, M, Q, S, U) → somme des maxima des
+  //     sous-totaux (ex. 6ème : B=310, E=620, G=1240, U=3720) ;
+  //   - colonnes de notes (C, D, F, H, I, J, L, N, O, P, R, T, V) → total
+  //     de l'élève pour cette colonne (ex. 213,5 en 1ère période), et NON
+  //     PAS le maxima global (310/620/1240).
+  const maximaFormulaRows = [...sousTotalsToRecalc.map(st => st.rowNum), ...isolatedCourseRows].sort((a, b) => a - b)
+  const computeMaximaGenerauxByColumn = (): { [col: number]: number | null } => {
+    const byCol: { [col: number]: number | null } = {}
+    for (let col = 2; col <= 22; col++) {
+      let sum = 0
+      let hasValue = false
+      for (const fr of maximaFormulaRows) {
+        const cv = bulletinWs.getRow(fr).getCell(col).value
+        if (typeof cv === 'number') {
+          sum += cv
+          hasValue = true
+        } else if (typeof cv === 'string') {
+          const n = parseFloat(cv)
+          if (!isNaN(n)) {
+            sum += n
+            if (n !== 0) hasValue = true
+          }
+        } else if (cv !== null && cv !== undefined && typeof cv === 'object' && 'result' in cv) {
+          const n = Number((cv as { result?: unknown }).result)
+          if (!isNaN(n)) {
+            sum += n
+            if (n !== 0) hasValue = true
+          }
+        }
+      }
+      byCol[col] = hasValue ? Math.round(sum * 100) / 100 : null
+    }
+    return byCol
+  }
   for (let r = 11; r <= bulletinWs.rowCount; r++) {
     const aVal = bulletinWs.getRow(r).getCell(1).value
     let aStr = ''
@@ -1657,34 +1695,28 @@ async function fillBulletinSheetDirectly(
       console.log(`[BULLETIN_FILL] MAXIMA fallback from ${rowsToSum.length} rows: maxTJ=${totalMaxTJ}, maxEX=${totalMaxEX}, maxTRIM=${totalMaxTRIM}, maxAnnuel=${totalMaxAnnuel}`)
     }
 
-    // ⚠ Mémoriser les totaux pour la ré-écriture post-nettoyage (voir plus bas).
-    computedMaxima = { maxTJ: totalMaxTJ, maxEX: totalMaxEX, maxTRIM: totalMaxTRIM, maxAnnuel: totalMaxAnnuel }
-
+    // ⚠ Écrire la ligne MAXIMA GENERAUX selon la formule du template :
+    // chaque colonne porte la somme des sous-totaux + cours isolés (LECT)
+    // de CETTE colonne (voir maximaFormulaRows ci-dessus). Les sous-totaux
+    // viennent d'être recalculés — leurs cellules contiennent les sommes de
+    // leurs lignes cours : maxima dans les colonnes MAX, notes de l'élève
+    // dans les colonnes de notes.
+    const maximaByCol = computeMaximaGenerauxByColumn()
     const maximaRow = bulletinWs.getRow(maximaRowNum)
-
-    // Map : chaque colonne → quelle somme MAX utiliser
-    // Périodes (max = maxTJ) : B, C, D, I, J, O, P
-    // Examens (max = maxEX)  : E, F, K, L, Q, R
-    // Trimestres (max = maxTRIM): G, H, M, N, S, T
-    // Annuel (max = maxAnnuel): U, V
-    const colToMax: { [col: number]: number } = {
-      2: totalMaxTJ, 3: totalMaxTJ, 4: totalMaxTJ, 9: totalMaxTJ, 10: totalMaxTJ, 15: totalMaxTJ, 16: totalMaxTJ,
-      5: totalMaxEX, 6: totalMaxEX, 11: totalMaxEX, 12: totalMaxEX, 17: totalMaxEX, 18: totalMaxEX,
-      7: totalMaxTRIM, 8: totalMaxTRIM, 13: totalMaxTRIM, 14: totalMaxTRIM, 19: totalMaxTRIM, 20: totalMaxTRIM,
-      21: totalMaxAnnuel, 22: totalMaxAnnuel,
-    }
-
-    for (const colStr of Object.keys(colToMax)) {
+    for (const colStr of Object.keys(maximaByCol)) {
       const col = Number(colStr)
-      const val = colToMax[col]
       const cell = maximaRow.getCell(col)
-      cell.value = val > 0 ? val : null
+      cell.value = maximaByCol[col]
       // ⚠ Réduire la police pour MAXIMA (les valeurs sont grandes)
       cell.font = { size: 7, bold: true }
       cell.alignment = { horizontal: 'center', vertical: 'middle' }
     }
     maximaRow.commit()
-    console.log(`[BULLETIN_FILL] MAXIMA GENERAUX row ${maximaRowNum}: maxTJ=${totalMaxTJ} → B,C,D,I,J,O,P; maxEX=${totalMaxEX} → E,F,K,L,Q,R; maxTRIM=${totalMaxTRIM} → G,H,M,N,S,T; maxAnnuel=${totalMaxAnnuel} → U,V`)
+    const maximaFilled = Object.entries(maximaByCol)
+      .filter(([, v]) => v !== null)
+      .map(([c, v]) => `${String.fromCharCode(64 + Number(c))}=${v}`)
+      .join(' ')
+    console.log(`[BULLETIN_FILL] MAXIMA GENERAUX row ${maximaRowNum} (formule =SOMME sous-totaux+LECT, ${maximaFormulaRows.length} lignes ${maximaFormulaRows.join(',')}) : ${maximaFilled}`)
 
     // ⚠ TOTAUX = somme des NOTES RÉELLES (pas des MAX).
     // Pour chaque colonne de notes (C, D, F, H, I, J, L, N, O, P, R, T, V),
@@ -2115,34 +2147,28 @@ async function fillBulletinSheetDirectly(
     }
   })
 
-  // ⚠ CRITIQUE — « Additionner les maxima généraux à toutes les périodes et
-  // examens » : quand le template N'A PAS de ligne TOTAUX (5ème/6ème de la
-  // famille bulletin_6_LISTE), la ligne MAXIMA GENERAUX est la SEULE ligne de
-  // synthèse et porte les maxima sur TOUTES les colonnes. Le nettoyage final
-  // ci-dessus vient de vider les colonnes des périodes/examens non-sélectionnés
-  // — on ré-écrit donc les maxima sur toutes les colonnes, quel que soit le
-  // filtre d'export (all, 1er, 2eme, p1…p6, examen).
-  //   - B (MAX per), C/D (périodes T1), I/J (T2), O/P (T3)  → SOMME des maxTJ
-  //   - E (MAX EX T1), F, K/L (T2), Q/R (T3)                → SOMME des maxEX
-  //   - G (MAX TRIM T1), H, M/N (T2), S/T (T3)              → SOMME des maxTRIM
-  //   - U (MAX ANNUEL), V                                   → SOMME des maxAnnuel
-  if (maximaRowNum > 0 && totauxRowNum < 0 && computedMaxima) {
-    const colToMax: { [col: number]: number } = {
-      2: computedMaxima.maxTJ, 3: computedMaxima.maxTJ, 4: computedMaxima.maxTJ, 9: computedMaxima.maxTJ, 10: computedMaxima.maxTJ, 15: computedMaxima.maxTJ, 16: computedMaxima.maxTJ,
-      5: computedMaxima.maxEX, 6: computedMaxima.maxEX, 11: computedMaxima.maxEX, 12: computedMaxima.maxEX, 17: computedMaxima.maxEX, 18: computedMaxima.maxEX,
-      7: computedMaxima.maxTRIM, 8: computedMaxima.maxTRIM, 13: computedMaxima.maxTRIM, 14: computedMaxima.maxTRIM, 19: computedMaxima.maxTRIM, 20: computedMaxima.maxTRIM,
-      21: computedMaxima.maxAnnuel, 22: computedMaxima.maxAnnuel,
-    }
+  // ⚠ RÈGLE TEMPLATE — Ré-écrire la ligne MAXIMA GENERAUX APRÈS le nettoyage
+  // final, selon la formule du template (=SOMME des sous-totaux + cours
+  // isolés LECT, colonne par colonne). Le nettoyage final ci-dessus a vidé
+  // les colonnes non-sélectionnées (y compris dans les lignes Sous-Total) :
+  // on recalcule donc les sommes sur les valeurs FINALES du fichier :
+  //   - colonnes sélectionnées → somme des sous-totaux de la colonne
+  //     (total de l'élève pour les colonnes de notes, maxima pour les
+  //     colonnes MAX) ;
+  //   - colonnes vidées (périodes/examens non-sélectionnés) → cellule
+  //     vide, fidèle à la formule (somme de cellules vides).
+  if (maximaRowNum > 0 && totauxRowNum < 0) {
+    const maximaByCol = computeMaximaGenerauxByColumn()
     const mRow = bulletinWs.getRow(maximaRowNum)
-    for (const colStr of Object.keys(colToMax)) {
+    for (const colStr of Object.keys(maximaByCol)) {
       const col = Number(colStr)
       const cell = mRow.getCell(col)
-      cell.value = colToMax[col]
+      cell.value = maximaByCol[col]
       cell.font = { size: 7, bold: true }
       cell.alignment = { horizontal: 'center', vertical: 'middle' }
     }
     mRow.commit()
-    console.log(`[BULLETIN_FILL] MAXIMA GENERAUX ré-écrits sur TOUTES les colonnes (pas de ligne TOTAUX) : maxTJ=${computedMaxima.maxTJ} → B,C,D,I,J,O,P ; maxEX=${computedMaxima.maxEX} → E,F,K,L,Q,R ; maxTRIM=${computedMaxima.maxTRIM} → G,H,M,N,S,T ; maxAnnuel=${computedMaxima.maxAnnuel} → U,V`)
+    console.log(`[BULLETIN_FILL] MAXIMA GENERAUX ré-écrits après le nettoyage final (formule =SOMME sous-totaux+LECT, colonne par colonne)`)
   }
 
   // ⚠ Arrondir TOUTES les valeurs numériques à 2 décimales pour éviter
